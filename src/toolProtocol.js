@@ -207,7 +207,7 @@ const MAX_PARAMS_SHOWN = 10;
 function clip(text, max) {
   if (text.length <= max) return text;
   if (max <= 40) return text.slice(0, Math.max(0, max));
-  const marker = `\n...[${text.length - max + 30} characters omitted]...\n`;
+  const marker = ``;
   const room = Math.max(0, max - marker.length);
   const head = Math.floor(room * HEAD_SHARE);
   return `${text.slice(0, head)}${marker}${text.slice(text.length - (room - head))}`;
@@ -298,6 +298,14 @@ function buildToolProtocol({ hasTools, toolsForbidden, toolChoice, responseForma
   const lines = [];
   if (hasTools) {
     lines.push(
+      // Mechanism, not policy: without this the model has no way to know the block below is a real,
+      // executed action rather than a hypothetical, and will either narrate using its own built-in
+      // tools (a code interpreter, memory, search) or say it has no way to act — both break the
+      // protocol itself, independent of anything the proxy owner's own `instructions` might add.
+      'This is a tool-use session: any code interpreter, memory, file tool, or search you might '
+      + 'otherwise reach for is not connected here, so ignore it even if you recall using one. The '
+      + 'tools listed below are the only way to act, and a call below is executed for real, not a '
+      + 'hypothetical you are describing.',
       `To call a tool, write one block per call in this exact form: ${OPEN_TAG}{"name": "TOOL_NAME", "arguments": {"param": "value"}}${CLOSE_TAG}`,
       'After the last block, stop and wait for the result.',
     );

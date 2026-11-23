@@ -111,10 +111,10 @@
     return data;
   }
 
-  async function postAuth(url, body) {
+  async function postAuth(url, body, extraHeaders) {
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...extraHeaders },
       body: JSON.stringify(body ?? {}),
     });
     const data = await res.json().catch(() => ({}));
@@ -957,11 +957,56 @@
       };
       input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') go(); });
       error.textContent = message;
+      const pasteLink = h('p', { class: 'form-alt-link' },
+        h('a', { href: '#', onclick: (ev) => { ev.preventDefault(); drawPaste(); } }, 'Paste a token instead'));
       body.replaceChildren(
         h('div', { html: icon('logo', 40) }), h('h2', null, 'Sign in to Copilot'),
-        h('p', null, 'Use your Microsoft account. You will be asked for your password, and for a code if your account uses two-step verification.'), input, error);
+        h('p', null, 'Use the browser extension to capture your Microsoft session automatically, or enter the email it already captured.'),
+        input, error, pasteLink);
       foot.replaceChildren(h('button', { class: 'btn accent', onclick: go }, 'Continue'));
       input.focus();
+    }
+
+    // No server-side browser exists to sign in with directly. This screen is the fallback: the person
+    // copies their own Chathub access_token out of their browser's DevTools (Network tab, the
+    // substrate.office.com WebSocket, access_token=… in its URL) and pastes it here instead of
+    // relying on the extension.
+    function drawPaste(message = '') {
+      const token = h('textarea', { rows: 4, placeholder: 'Paste the Chathub access_token here', 'aria-label': 'Copilot token', class: 'paste-token' });
+      const refreshToken = h('input', { type: 'text', placeholder: 'Optional — needed only for file uploads', 'aria-label': 'Upload refresh token' });
+      const clientKey = h('input', { type: 'password', placeholder: 'Only if this server has a client key set', 'aria-label': 'Client key' });
+      const advanced = h('details', { class: 'paste-advanced' },
+        h('summary', null, 'Advanced (file uploads, locked-down servers)'),
+        h('label', null, 'Upload refresh token'), refreshToken,
+        h('label', null, 'Client key'), clientKey);
+      const go = async () => {
+        const value = token.value.trim();
+        if (!value) return;
+        const stop = showWorking('Signing you in', ['Checking the token…', 'Setting up your Copilot session…']);
+        try {
+          const headers = clientKey.value.trim() ? { 'x-client-key': clientKey.value.trim() } : undefined;
+          const ingested = await postAuth('/api/auth/manual', {
+            token: value,
+            refreshToken: refreshToken.value.trim() || undefined,
+          }, headers);
+          const first = await postAuth('/api/auth/login', { email: ingested.email, async: true });
+          loginId = first.loginId;
+          const data = first.state === 'working' ? await pollFlow(loginId) : first;
+          stop();
+          route(data);
+        } catch (err) { stop(); drawPaste(err.message); }
+      };
+      error.textContent = message;
+      body.replaceChildren(
+        h('div', { html: icon('logo', 40) }), h('h2', null, 'Paste your Copilot token'),
+        h('p', null,
+          'In the signed-in Copilot tab, open DevTools → Network, filter for "chathub", and copy the ',
+          h('code', null, 'access_token='), ' value from its WebSocket URL.'),
+        token, error, advanced);
+      foot.replaceChildren(
+        h('button', { class: 'btn', onclick: () => drawEmail() }, 'Back'),
+        h('button', { class: 'btn accent', onclick: go }, 'Sign in'));
+      token.focus();
     }
 
     function drawPassword(message = '') {
@@ -1107,7 +1152,7 @@
 
   function buildPersonal(body) {
     const prefs = state.boot.preferences;
-    const text = h('textarea', { maxlength: 1500, placeholder: 'e.g. Keep explanations short. I prefer metric units.' });
+    const text = h('textarea', { placeholder: 'e.g. Keep explanations short. I prefer metric units.' });
     text.value = prefs.customInstructions;
     const save = h('button', { class: 'btn primary', onclick: async () => {
       try {
@@ -1131,7 +1176,7 @@
     body.append(h('h3', null, 'Memory'),
       h('p', { class: 'hint' }, 'Things the assistant should remember about you. They are added to the start of a chat, and sent again if they change.'));
     const list = h('div', { class: 'mem-list' });
-    const input = h('input', { type: 'text', maxlength: 400, placeholder: 'Add something to remember' });
+    const input = h('input', { type: 'text', placeholder: 'Add something to remember' });
     const add = async () => {
       if (!input.value.trim()) return;
       try {
@@ -1164,7 +1209,7 @@
           );
         };
         const showEdit = () => {
-          const edit = h('input', { type: 'text', maxlength: 400, value: memory.text });
+          const edit = h('input', { type: 'text', value: memory.text });
           const commit = async () => {
             if (!edit.value.trim() || edit.value.trim() === memory.text) { showView(); return; }
             try { Object.assign(memory, await api('PATCH', `/api/memories/${memory.id}`, { text: edit.value })); } catch (error) { toast(error.message); }
@@ -1200,11 +1245,11 @@
   }
 
   function modeCard(id, mode) {
-    const label = h('input', { type: 'text', maxlength: 40, value: mode.label });
-    const description = h('input', { type: 'text', maxlength: 120, value: mode.description });
-    const prompt = h('textarea', { maxlength: 1500 });
+    const label = h('input', { type: 'text', value: mode.label });
+    const description = h('input', { type: 'text', value: mode.description });
+    const prompt = h('textarea');
     prompt.value = mode.prompt;
-    const tone = h('input', { type: 'text', maxlength: 120, value: mode.tone ?? '', placeholder: 'Magic' });
+    const tone = h('input', { type: 'text', value: mode.tone ?? '', placeholder: 'Magic' });
     const timeout = h('input', { type: 'number', min: 10, max: 1800, value: Math.round(mode.timeoutMs / 1000) });
     const add = h('textarea', { class: 'mono' });
     add.value = mode.addOptionsSets.join('\n');
@@ -1253,10 +1298,10 @@
     }
     body.replaceChildren();
 
-    const appName = h('input', { type: 'text', maxlength: 40, value: data.appName });
-    const system = h('textarea', { maxlength: 3000, placeholder: 'e.g. You are a helpful assistant for our team. Answer briefly.' });
+    const appName = h('input', { type: 'text', value: data.appName });
+    const system = h('textarea', { placeholder: 'e.g. You are a helpful assistant for our team. Answer briefly.' });
     system.value = data.systemPrompt;
-    const apiInstructions = h('textarea', { maxlength: 3000, placeholder: 'Injected into /v1 API requests only. Leave empty to send no guidance.' });
+    const apiInstructions = h('textarea', { placeholder: 'Injected into /v1 API requests only. Leave empty to send no guidance.' });
     apiInstructions.value = data.apiInstructions ?? '';
     const defaultMode = h('select', null, h('option', { value: 'quick' }, 'Quick response'), h('option', { value: 'deep' }, 'Think deeper'));
     defaultMode.value = data.defaultMode;
@@ -1266,8 +1311,8 @@
     const starterList = h('div');
     const drawStarters = () => {
       starterList.replaceChildren(...starters.map((s, index) => {
-        const label = h('input', { type: 'text', maxlength: 30, value: s.label, placeholder: 'Label', 'aria-label': 'Starter label' });
-        const prompt = h('input', { type: 'text', maxlength: 1000, value: s.prompt, placeholder: 'Prompt text', 'aria-label': 'Starter prompt' });
+        const label = h('input', { type: 'text', value: s.label, placeholder: 'Label', 'aria-label': 'Starter label' });
+        const prompt = h('input', { type: 'text', value: s.prompt, placeholder: 'Prompt text', 'aria-label': 'Starter prompt' });
         label.addEventListener('input', () => { s.label = label.value; });
         prompt.addEventListener('input', () => { s.prompt = prompt.value; });
         return h('div', { class: 'starter-row' }, label, prompt,

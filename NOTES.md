@@ -1,9 +1,12 @@
 # Status & remaining work
 
-_Last updated: 2026-11-19_
+_Last updated: 2026-11-23_
 
 ## Working
-- Per-user Microsoft sign-in (Playwright), no API key. Identity = email from the captured Copilot token.
+- Per-user Microsoft sign-in, no API key, no server-side browser. Identity = email from the
+  captured Copilot token. A session arrives one of two ways: the browser extension's capture, or a
+  person pasting the token themselves (web UI's "Paste a token instead" screen, or `/api/auth/manual`
+  over curl). `COPILOT_MOCK=1` still drives a fake password/MFA flow for tests and local dev.
 - Per-user preferences / memory / conversations under `data/users/<hash>/`; global admin settings in `data/admin.json`.
 - Mock mode (`COPILOT_MOCK=1`) for deterministic testing.
 - **Model selection** — the chat `tone` field now selects the mode on the wire: `Gpt_5_6_Chat`
@@ -27,8 +30,9 @@ _Last updated: 2026-11-19_
 - **Browser-extension sign-in** — a Manifest V3 Chrome extension (`extension/`) captures the Copilot
   session from the user's own browser (Chathub `access_token`, `copilot.cloud.microsoft` cookies,
   MSAL refresh/Graph token) and posts it to `/api/auth/client`. Login then short-circuits to the
-  captured session, so the server never spawns Chromium. `COPILOT_BROWSER_SIGNIN=0` forbids the
-  server-side fallback; `COPILOT_CLIENT_KEY` (optional) gates the ingest endpoint.
+  captured session. There is no server-side browser at all — it was removed entirely; a user with
+  no captured session and no pasted token simply cannot sign in yet. `COPILOT_CLIENT_KEY` (optional)
+  gates both the extension's and the manual-paste route's ingest endpoint.
 
 ## Remaining / needs a live smoke test
 1. **Token capture (real sign-in)** — the Chathub WebSocket token capture after a real sign-in has
@@ -48,6 +52,18 @@ _Last updated: 2026-11-19_
    (ingest → login short-circuit) but the extension itself has not been exercised against a real
    Chrome + real Copilot session. Load it, sign into Copilot, confirm the popup shows all three
    checkmarks, and that the proxy web UI logs you in without a password prompt.
+   - Found and fixed one concrete, high-confidence bug in this round: `background.js` defaulted
+     `targetUrl` to `http://localhost:3000` and the popup pre-filled that value as if it were already
+     configured, so a person who deployed the proxy anywhere else would have every push silently fail
+     against their own machine, with nothing in the UI suggesting why. There's now no default, the
+     popup warns when it's unset, and a "Test connection" button hits the proxy's `/health` directly.
+     The webRequest-based capture itself (reading `access_token=` off the Chathub WebSocket URL) is
+     unchanged and still needs a real session to confirm — if it's still not capturing after setting
+     a correct Proxy URL and getting a green "Test connection", the next thing to check is whether
+     Chrome's `webRequest` is firing for the `wss://` request at all (log `details.url` in
+     `onBeforeRequest` to confirm), since that's the one piece of this file no one has watched fire
+     against a real sign-in yet. The "Paste a token instead" screen in the web UI (new this round) is
+     the reliable fallback either way.
 
 ## How to resume
 - Run `node --test test/compat.test.js` (36 tests) — all pass.

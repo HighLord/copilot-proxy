@@ -393,6 +393,11 @@ input, textarea, select { font: inherit; color: inherit; }
 .status-pill.ok { color: #1b7a3a; } .status-pill.bad { color: var(--danger); }
 :root[data-theme="dark"] .status-pill.ok { color: #6fd08c; }
 .form-error { color: var(--danger); font-size: 13.5px; margin: 6px 0; }
+.form-alt-link { font-size: 13px; margin: 10px 0 0; text-align: center; }
+.paste-token { width: 100%; box-sizing: border-box; font: 12.5px/1.4 ui-monospace, monospace; resize: vertical; }
+.paste-advanced { margin-top: 10px; font-size: 13px; }
+.paste-advanced label { display: block; margin: 8px 0 3px; color: var(--text-2); font-size: 12px; }
+.paste-advanced input { width: 100%; box-sizing: border-box; }
 .sticky-save { position: sticky; bottom: -28px; margin: 18px -24px -28px; padding: 12px 24px; background: var(--bg); border-top: 0.5px solid var(--border); display: flex; gap: 8px; justify-content: flex-end; }
 
 .toast {

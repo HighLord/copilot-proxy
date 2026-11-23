@@ -131,16 +131,25 @@ app.get('/api/auth/status', (req, res) => {
   return res.json({ signedIn: st.set && !st.expired, email, name: st.name, expiresAt: st.expiresAt, mock: config.MOCK });
 });
 
-// Browser-extension session capture. The extension grabs the Copilot auth artifacts from the user's
-// own browser (Chathub access_token, copilot.cloud.microsoft cookies, MSAL refresh/Graph token) and
-// POSTs them here. No server-side Chromium is involved.
-app.post('/api/auth/client', handler(async (req, res) => {
+// Ingest a captured Copilot session, either from the browser extension or pasted manually.
+// `token` is the Chathub access_token (the credential that actually runs chat); `cookie` /
+// `serverFnCookies` is the copilot.cloud.microsoft cookie header (delete flow); MSAL fields enable
+// uploads. No server-side Chromium is involved.
+async function ingestCaptured(req, res) {
   if (config.CLIENT_CAPTURE_KEY && !safeEqual(req.get('x-client-key') ?? '', config.CLIENT_CAPTURE_KEY)) {
     throw httpError(HTTP_FORBIDDEN, 'Client key required');
   }
   const body = req.body ?? {};
-  const token = typeof body.token === 'string' ? body.token : '';
-  if (!token) throw httpError(HTTP_BAD_REQUEST, 'token is required');
+  const token = typeof body.token === 'string' ? body.token.trim() : '';
+  if (!token) {
+    const hasCookie = typeof (body.cookie ?? body.serverFnCookies) === 'string' && (body.cookie ?? body.serverFnCookies).trim();
+    throw httpError(
+      HTTP_BAD_REQUEST,
+      hasCookie
+        ? 'A session cookie alone cannot run Copilot chat — the Chathub access_token is required. Grab it from DevTools → Network → the substrate.office.com WebSocket → access_token=…, and send it as "token".'
+        : 'token is required',
+    );
+  }
   let claims;
   try {
     claims = parseClaims(token);
@@ -151,7 +160,8 @@ app.post('/api/auth/client', handler(async (req, res) => {
   if (!email) throw httpError(HTTP_BAD_REQUEST, 'Could not determine the account email from the token');
   const identity = identityFromClaims(claims, email);
   const rec = { ...identity, email: identity.email || email, token, savedAt: new Date().toISOString() };
-  if (typeof body.serverFnCookies === 'string' && body.serverFnCookies) rec.serverFnCookies = body.serverFnCookies;
+  const cookie = body.cookie ?? body.serverFnCookies;
+  if (typeof cookie === 'string' && cookie) rec.serverFnCookies = cookie;
   if (typeof body.refreshToken === 'string' && body.refreshToken) rec.refreshToken = body.refreshToken;
   if (typeof body.graphToken === 'string' && body.graphToken) { rec.graphToken = body.graphToken; rec.graphTokenExp = body.graphTokenExp ?? null; }
   if (typeof body.spoHost === 'string' && body.spoHost) rec.spoHost = body.spoHost;
@@ -160,7 +170,16 @@ app.post('/api/auth/client', handler(async (req, res) => {
   if (typeof body.chatSyncState === 'string' && body.chatSyncState) rec.chatSyncState = body.chatSyncState;
   auth.ingestClientSession(rec);
   res.json({ ok: true, email: rec.email, name: rec.name });
-}));
+}
+
+// The browser extension posts here.
+app.post('/api/auth/client', handler(ingestCaptured));
+
+// Manual fallback: a user can paste their credentials with curl and bypass the sign-in flow.
+//   curl -X POST http://localhost:3000/api/auth/manual -H 'content-type: application/json' \
+//     -d '{"email":"you@company.com","token":"<Chathub access_token>","cookie":"<copilot cookies>"}'
+// Then open the web UI and sign in with the same email — login short-circuits to this session.
+app.post('/api/auth/manual', handler(ingestCaptured));
 
 app.post('/api/auth/login', handler(async (req, res) => {
   const email = String(req.body?.email ?? '').trim().toLowerCase();
@@ -172,12 +191,8 @@ app.post('/api/auth/login', handler(async (req, res) => {
     res.json({ loginId: crypto.randomUUID(), state: 'done', email, name: captured.name });
     return;
   }
-  if (!config.BROWSER_SIGNIN_ENABLED) {
-    throw httpError(
-      HTTP_BAD_REQUEST,
-      'Browser sign-in is disabled. Sign in to Copilot in this browser with the extension installed (or set COPILOT_BROWSER_SIGNIN=1 to re-enable server-side sign-in).',
-    );
-  }
+  // There is no server-side browser (outside COPILOT_MOCK=1 for tests/local dev): startLogin and
+  // startLoginBackground below throw a clear message pointing at the extension or the paste screen.
   // { async: true } returns at once with state "working"; poll GET /api/auth/flow/:id for the outcome.
   const flow = req.body?.async ? await auth.startLoginBackground(email) : await auth.startLogin(email);
   if (flow.state === 'done') setSessionCookie(res, flow.email);
@@ -259,9 +274,7 @@ api.get('/conversations/:id', handler(async (req, res) => {
 
 api.patch('/conversations/:id', handler(async (req, res) => {
   const { title, pinned } = req.body ?? {};
-  if (title !== undefined && (typeof title !== 'string' || !title.trim() || title.length > config.MAX_TITLE_CHARS)) {
-    throw httpError(HTTP_BAD_REQUEST, `title must be 1-${config.MAX_TITLE_CHARS} characters`);
-  }
+  
   if (pinned !== undefined && typeof pinned !== 'boolean') {
     throw httpError(HTTP_BAD_REQUEST, 'pinned must be true or false');
   }
@@ -383,10 +396,6 @@ app.post('/chat', requireSession, async (req, res) => {
   const { prompt, conversationId: requestedId, mode: requestedMode, attachments: rawAttachments } = req.body ?? {};
   const admin = adminStore.getAdmin();
 
-  if (typeof prompt !== 'string' || prompt.trim() === '' || prompt.length > config.MAX_PROMPT_CHARS) {
-    badRequest(res, `prompt must be a non-empty string up to ${config.MAX_PROMPT_CHARS} characters`);
-    return;
-  }
   if (requestedId !== undefined && !UUID_PATTERN.test(String(requestedId))) {
     badRequest(res, 'conversationId must be a UUID');
     return;
@@ -440,14 +449,6 @@ app.post('/chat', requireSession, async (req, res) => {
       prompt,
       isUpdate: needsPreamble && (existing?.messages.length ?? 0) > 0,
     });
-    if (message.length > config.MAX_PROMPT_CHARS) {
-      badRequest(
-        res,
-        `Message plus instructions and memory is ${message.length} characters; the limit is ${config.MAX_PROMPT_CHARS}. `
-          + `Instructions and memory use ${message.length - prompt.length}. Shorten the message or trim memory.`,
-      );
-      return;
-    }
 
     const userMessage = { id: crypto.randomUUID(), role: 'user', text: prompt, createdAt: new Date().toISOString() };
     if (messageAnnotations.length) userMessage.attachments = messageAnnotations.map((a) => ({ name: a.text, url: a.url }));

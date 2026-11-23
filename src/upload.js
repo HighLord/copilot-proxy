@@ -72,7 +72,11 @@ function sharePointHost(session) {
 async function getGraphToken(session) {
   if (tokenIsValid(session)) return { token: session.graphToken, expiresIn: session.graphTokenExp - Math.floor(Date.now() / 1000) };
   if (!session.refreshToken) {
-    throw new UploadError('This session has no file-upload token. Sign in again to re-capture it.', 403);
+    throw new UploadError(
+      'This session has no file-upload token. Re-capture it with the extension, or on the sign-in '
+      + 'screen choose "Paste a token instead" and fill in the upload refresh token under Advanced.',
+      403,
+    );
   }
   const host = sharePointHost(session);
   if (!host) throw new UploadError('Could not determine the SharePoint host for this account.', 403);

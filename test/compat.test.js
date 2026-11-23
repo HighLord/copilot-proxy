@@ -17,6 +17,8 @@ const apiKeys = require('../src/apiKeys');
 const { createCompatRouter } = require('../src/compatApi');
 const { decodeDriveId, buildFileAnnotation } = require('../src/upload');
 const { buildChatArguments } = require('../src/copilotClient');
+const auth = require('../src/authManager');
+const { parseClaims, identityFromClaims } = require('../src/identity');
 const { encode, decode, wrapData } = require('../src/tss');
 const { buildDeleteBody, makeSyncState, findSyncState } = require('../src/historyClient');
 
@@ -145,13 +147,19 @@ test('prompt: never exceeds the budget, whatever the harness sends', () => {
   }
 });
 
-test('prompt: injects no guidance prose by default; the tool call format and tool list remain', () => {
+test('prompt: injects no owner-policy prose by default, but does tell the model its own tools are off', () => {
+  // "No guidance prose" never meant the protocol could skip telling the model that a <tool_call>
+  // block is a real action rather than a hypothetical, or that referencing its own built-in tools
+  // (code interpreter, memory, search) is pointless here — without that, the model either narrates
+  // using its own sandbox or says it has no way to act, and the protocol cannot function at all.
+  // That single line is mechanism, not the proxy owner's editable policy (see `instructions` below).
   const { prompt } = renderPrompt({
     messages: [{ role: 'user', text: 'hi' }],
     tools: [{ name: 'read_file', description: 'Read a file', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } }],
     budget: 8_000,
   });
-  assert.doesNotMatch(prompt, /code interpreter/);
+  assert.match(prompt, /code interpreter/);
+  assert.match(prompt, /not connected here/);
   assert.doesNotMatch(prompt, /\/mnt\/data/);
   assert.doesNotMatch(prompt, /external agent harness/);
   assert.match(prompt, /<tool_call>/);
@@ -700,4 +708,50 @@ test('delete: makeSyncState is a double-base64 IC3 watermark; findSyncState find
   assert.equal(inner.deliveredSegments[0].end, '2026-11-19T15:39:30.000+00:00');
   assert.equal(findSyncState({ nested: { deep: { syncState } } }), syncState);
   assert.equal(findSyncState({ syncState: '' }), null);
+});
+
+// ---------------------------------------------------------------- no server-side browser
+
+function fakeToken({ oid = 'oid-1', tid = 'tid-1', exp, upn = 'person@example.com', name = 'Test Person' } = {}) {
+  const header = Buffer.from(JSON.stringify({ alg: 'none' })).toString('base64url');
+  const payload = Buffer.from(JSON.stringify({ oid, tid, exp: exp ?? Math.floor(Date.now() / 1000) + 3600, upn, name })).toString('base64url');
+  return `${header}.${payload}.sig`;
+}
+
+test('auth: there is no server-side browser — real sign-in is refused with a clear way forward', async () => {
+  assert.equal(config.MOCK, false, 'this test assumes COPILOT_MOCK is not set');
+  await assert.rejects(() => auth.startLogin('nobody@example.com'), /extension|paste/i);
+  await assert.rejects(() => auth.startLoginBackground('nobody@example.com'), /extension|paste/i);
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+  assert.equal(pkg.dependencies.playwright, undefined, 'playwright must not be a dependency');
+  const authSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'authManager.js'), 'utf8');
+  assert.doesNotMatch(authSource, /playwright/i);
+});
+
+// Mirrors exactly what server.js's ingestCaptured handler does before calling ingestClientSession
+// (decode the token's claims, derive email/oid/tid/exp) — the one piece ingestClientSession itself
+// does not do, by design, so both /api/auth/client (extension) and /api/auth/manual (pasted) share it.
+function pasteToken(email, token, extra = {}) {
+  const claims = parseClaims(token);
+  const identity = identityFromClaims(claims, email);
+  auth.ingestClientSession({ ...identity, email: identity.email || email, token, ...extra });
+}
+
+test('auth: a pasted token (no extension, no browser) is enough to sign in', () => {
+  const email = `paste-${Math.random()}@example.com`;
+  const token = fakeToken({ upn: email });
+  assert.throws(() => auth.getSession(email), /Not signed in/);
+  pasteToken(email, token);
+  const session = auth.getSession(email);
+  assert.equal(session.token, token);
+  assert.equal(session.email, email);
+  const captured = auth.getCapturedSession(email);
+  assert.ok(captured, 'a captured session should now satisfy /api/auth/login\'s short-circuit');
+});
+
+test('auth: a pasted refresh token is what upload.js needs to stop refusing uploads', () => {
+  const email = `upload-${Math.random()}@example.com`;
+  pasteToken(email, fakeToken({ upn: email }), { refreshToken: 'r-1' });
+  const session = auth.getSession(email);
+  assert.equal(session.refreshToken, 'r-1', 'the refresh token pasted under Advanced must reach the stored session');
 });

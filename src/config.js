@@ -54,9 +54,6 @@ module.exports = Object.freeze({
   MOCK: process.env.COPILOT_MOCK === '1',
   // COPILOT_DEBUG_FRAMES=1 writes every SignalR frame to DATA_DIR/debug/*.jsonl (access_token is never logged).
   DEBUG_FRAMES: process.env.COPILOT_DEBUG_FRAMES === '1',
-  // COPILOT_DEBUG_SCREENSHOTS=1 saves sign-in page screenshots to ./tmp. Off by default: they can show an
-  // email address or a signed-in chat, and concurrent users share the same filenames.
-  DEBUG_SCREENSHOTS: process.env.COPILOT_DEBUG_SCREENSHOTS === '1',
   VARIANTS: process.env.COPILOT_VARIANTS ?? '',
   TIME_ZONE: process.env.COPILOT_TIME_ZONE ?? 'UTC',
   TIME_ZONE_OFFSET: Number(process.env.COPILOT_TIME_ZONE_OFFSET ?? 0),
@@ -93,28 +90,11 @@ module.exports = Object.freeze({
   MAX_TITLE_CHARS: 120,
 
   // ---- sign-in ----
-  // The entry URL. When cookies are still valid this lands straight on the chat page.
-  LOGIN_URL: process.env.COPILOT_LOGIN_URL ?? 'https://copilot.cloud.microsoft',
-  // Host whose WebSocket carries the access_token in its query string.
-  CHATHUB_WS_HOST: process.env.COPILOT_CHATHUB_WS_HOST ?? 'substrate.office.com',
-  // COPILOT_HEADLESS=1 runs sign-in headless; the default shows the browser (more reliable).
-  HEADLESS: process.env.COPILOT_HEADLESS === '1',
-
-  // ---- client-side (browser-extension) session capture ----
-  // The extension POSTs a captured Copilot session to /api/auth/client. When this key is set, that
-  // request must carry it in an x-client-key header; leave unset to trust the local network.
+  // There is no server-side browser. A Copilot session only ever arrives two ways: the browser
+  // extension POSTs it to /api/auth/client, or a person pastes it (web UI or curl) to /api/auth/manual.
+  // When this key is set, both routes must carry it in an x-client-key header; leave unset to trust
+  // the local network.
   CLIENT_CAPTURE_KEY: process.env.COPILOT_CLIENT_KEY ?? '',
-  // COPILOT_BROWSER_SIGNIN=0 disables the server-side Playwright sign-in. With no captured session,
-  // /api/auth/login then fails with a clear message instead of launching Chromium.
-  BROWSER_SIGNIN_ENABLED: process.env.COPILOT_BROWSER_SIGNIN !== '0',
-  LOGIN_STEP_TIMEOUT_MS: 60_000,
-  TOKEN_CAPTURE_TIMEOUT_MS: 60_000,
-  // A sign-in attempt left waiting on the person (password or code screen) is closed after this long,
-  // so an abandoned attempt cannot keep a Chromium open on the server indefinitely.
-  LOGIN_IDLE_TIMEOUT_MS: 5 * 60_000,
-  LOGIN_IDLE_CHECK_INTERVAL_MS: 60_000,
-  // Every sign-in is a whole Chromium. Raise COPILOT_MAX_LOGINS only if the server has the memory for it.
-  MAX_CONCURRENT_LOGINS: Number(process.env.COPILOT_MAX_LOGINS) || 2,
 
   // ---- chat-history (delete) over the _serverFn endpoint ----
   // Deleting a conversation is a serverFn call on copilot.cloud.microsoft, not a Chathub WebSocket

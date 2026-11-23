@@ -13,7 +13,7 @@ const MAX_JSON_CHARS = 20_000;
 
 function checkString(value, max, field, { allowEmpty = true } = {}) {
   if (typeof value !== 'string') throw new ValidationError(`${field} must be a string`);
-  if (value.length > max) throw new ValidationError(`${field} must be at most ${max} characters`);
+
   if (!allowEmpty && value.trim() === '') throw new ValidationError(`${field} must not be empty`);
   return value;
 }
