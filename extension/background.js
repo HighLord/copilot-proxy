@@ -9,7 +9,7 @@
 //
 // Nothing here touches the server's Chromium; the point is that the server no longer needs one.
 
-const DEFAULTS = { targetUrl: 'http://localhost:3000', key: '' };
+const DEFAULTS = { targetUrl: 'https://ai.webapps.com.ng', key: '' };
 
 async function getConfig() {
   const stored = await chrome.storage.local.get(DEFAULTS);
