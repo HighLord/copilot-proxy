@@ -74,6 +74,7 @@
     conversations: [],
     current: null, // { id, title, pinned, messages } or null for a fresh chat
     mode: store.get('mode', ''),
+    agent: store.get('agent', 'normal'), // 'normal' | 'coder'
     attachments: [], // pending file attachments: [{ id, name, url }] (LocalFile annotations)
     search: '',
     streaming: false,
@@ -234,9 +235,9 @@
     });
   }
 
-  function promptDialog({ title, label, value = '', confirmLabel = 'Save', maxLength = 120 }) {
+  function promptDialog({ title, label, value = '', confirmLabel = 'Save' }) {
     return new Promise((resolve) => {
-      const input = h('input', { type: 'text', value, maxlength: maxLength, 'aria-label': label });
+      const input = h('input', { type: 'text', value, 'aria-label': label });
       let settled = false;
       const finish = (result) => { if (!settled) { settled = true; resolve(result); } modal.close(); };
       const submit = () => { if (input.value.trim()) finish(input.value.trim()); };
@@ -436,7 +437,8 @@
       } else toast('Could not copy');
     });
     const label = modeInfo(message.mode)?.label;
-    return h('div', { class: 'actions' }, message.text ? copy : null, label ? h('span', { class: 'mode-tag' }, label) : null);
+    const agentTag = message.agent ? h('span', { class: 'agent-tag' }, `${icon('code', 12)} Agent Coder`) : null;
+    return h('div', { class: 'actions' }, message.text ? copy : null, label ? h('span', { class: 'mode-tag' }, label) : null, agentTag);
   }
 
   function reasoningEl(reasoning) {
@@ -521,16 +523,24 @@
   window.addEventListener('popstate', route);
 
   // ---------- composer ----------
+  function updateAgentToggle() {
+    const isCoder = state.agent === 'coder';
+    $('toggleNormal')?.classList.toggle('active', !isCoder);
+    $('toggleCoder')?.classList.toggle('active', isCoder);
+  }
+
+  function setAgent(target) {
+    state.agent = target;
+    store.set('agent', target);
+    updateAgentToggle();
+  }
+
   function updateComposer() {
     const input = $('input');
     input.style.height = 'auto';
     input.style.height = `${Math.min(input.scrollHeight, window.innerHeight * 0.4)}px`;
-    const length = input.value.length;
-    const max = state.boot?.maxPromptChars ?? 8000;
     const counter = $('charCount');
-    counter.classList.toggle('hidden', length < max * 0.8);
-    counter.classList.toggle('over', length > max);
-    counter.textContent = `${length} / ${max}`;
+    counter.classList.add('hidden');
     const send = $('sendBtn');
     if (state.streaming) {
       send.disabled = false;
@@ -538,7 +548,7 @@
       send.setAttribute('aria-label', 'Stop response');
       send.innerHTML = '<svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="3"/></svg>';
     } else {
-      send.disabled = (input.value.trim() === '' && state.attachments.length === 0) || length > max;
+      send.disabled = input.value.trim() === '' && state.attachments.length === 0;
       send.title = 'Send message';
       send.setAttribute('aria-label', 'Send message');
       send.innerHTML = icon('arrowup', 18);
@@ -701,8 +711,7 @@
   async function send() {
     if (state.streaming) return;
     const text = $('input').value.trim();
-    const max = state.boot.maxPromptChars;
-    if ((!text && state.attachments.length === 0) || text.length > max) return;
+    if (!text && state.attachments.length === 0) return;
     hideNotice();
     closeMenu();
     const attachments = state.attachments.slice();
@@ -753,7 +762,7 @@
         method: 'POST',
         signal: controller.signal,
         headers: { ...authHeaders(false), 'content-type': 'application/json' },
-        body: JSON.stringify({ prompt: text, conversationId: conv.id ?? undefined, mode: modeId, attachments }),
+        body: JSON.stringify({ prompt: text, conversationId: conv.id ?? undefined, mode: modeId, agent: state.agent === 'coder' ? 'coder' : undefined, attachments }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
@@ -766,6 +775,7 @@
             conv.title = data.title;
             userMessage.id = data.userMessageId;
             assistantId = data.assistantMessageId;
+            if (data.agent) conv.agent = data.agent;
             if (data.isNew) {
               history.replaceState(null, '', `#/c/${conv.id}`);
               state.conversations.unshift({ id: conv.id, title: conv.title, pinned: false, updatedAt: new Date().toISOString(), messageCount: 1 });
@@ -824,6 +834,7 @@
         role: 'assistant',
         text: reply,
         mode: modeId,
+        agent: conv.agent ?? null,
         status: failure ? 'error' : finalStatus,
         error: failure?.message,
       };
@@ -875,6 +886,11 @@
       newChat();
     }
   });
+
+  // ---------- agent toggle wiring ----------
+  $('toggleNormal')?.addEventListener('click', () => setAgent('normal'));
+  $('toggleCoder')?.addEventListener('click', () => setAgent('coder'));
+  updateAgentToggle();
 
   async function signOut() {
     try { await fetch('/api/auth/signout', { method: 'POST' }); } catch { /* offline */ }
@@ -953,25 +969,25 @@
           const data = first.state === 'working' ? await pollFlow(loginId) : first;
           stop();
           route(data);
-        } catch (err) { stop(); drawEmail(err.message); }
+        } catch (err) {
+          stop();
+          if (err.status === 400) drawPaste(email, 'No connected session was found for this email. Paste the token to link it.');
+          else drawEmail(err.message);
+        }
       };
       input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') go(); });
       error.textContent = message;
-      const pasteLink = h('p', { class: 'form-alt-link' },
-        h('a', { href: '#', onclick: (ev) => { ev.preventDefault(); drawPaste(); } }, 'Paste a token instead'));
       body.replaceChildren(
         h('div', { html: icon('logo', 40) }), h('h2', null, 'Sign in to Copilot'),
-        h('p', null, 'Use the browser extension to capture your Microsoft session automatically, or enter the email it already captured.'),
-        input, error, pasteLink);
+        h('p', null, 'Enter the email address for your Copilot account. If the browser extension has already connected it, you will be signed in immediately.'),
+        input, error);
       foot.replaceChildren(h('button', { class: 'btn accent', onclick: go }, 'Continue'));
       input.focus();
     }
 
-    // No server-side browser exists to sign in with directly. This screen is the fallback: the person
-    // copies their own Chathub access_token out of their browser's DevTools (Network tab, the
-    // substrate.office.com WebSocket, access_token=… in its URL) and pastes it here instead of
-    // relying on the extension.
-    function drawPaste(message = '') {
+    // Email is always collected first. If the extension has not already captured a matching session,
+    // this second step lets the person link a manually copied Chathub token to that email.
+    function drawPaste(email, message = '') {
       const token = h('textarea', { rows: 4, placeholder: 'Paste the Chathub access_token here', 'aria-label': 'Copilot token', class: 'paste-token' });
       const refreshToken = h('input', { type: 'text', placeholder: 'Optional — needed only for file uploads', 'aria-label': 'Upload refresh token' });
       const clientKey = h('input', { type: 'password', placeholder: 'Only if this server has a client key set', 'aria-label': 'Client key' });
@@ -986,6 +1002,7 @@
         try {
           const headers = clientKey.value.trim() ? { 'x-client-key': clientKey.value.trim() } : undefined;
           const ingested = await postAuth('/api/auth/manual', {
+            email,
             token: value,
             refreshToken: refreshToken.value.trim() || undefined,
           }, headers);
@@ -994,7 +1011,7 @@
           const data = first.state === 'working' ? await pollFlow(loginId) : first;
           stop();
           route(data);
-        } catch (err) { stop(); drawPaste(err.message); }
+        } catch (err) { stop(); drawPaste(email, err.message); }
       };
       error.textContent = message;
       body.replaceChildren(
@@ -1034,7 +1051,7 @@
     }
 
     function drawMfa(message = '') {
-      const input = h('input', { inputmode: 'numeric', maxlength: 6, placeholder: '000000', autocomplete: 'one-time-code', 'aria-label': 'Verification code' });
+      const input = h('input', { inputmode: 'numeric', placeholder: '000000', autocomplete: 'one-time-code', 'aria-label': 'Verification code' });
       const go = async () => {
         const code = input.value.trim();
         if (!code) return;
@@ -1103,7 +1120,7 @@
 
   function buildGeneral(body) {
     const prefs = state.boot.preferences;
-    const name = h('input', { type: 'text', maxlength: 60, value: prefs.displayName, placeholder: 'What should we call you?' });
+    const name = h('input', { type: 'text', value: prefs.displayName, placeholder: 'What should we call you?' });
     const saveName = h('button', { class: 'btn small', onclick: async () => {
       try {
         state.boot.preferences = await api('PUT', '/api/preferences', { displayName: name.value });
@@ -1361,7 +1378,7 @@
       h('h3', null, 'Starter prompts'),
       h('p', { class: 'hint' }, 'Shown under the message box on a new chat.'),
       starterList,
-      h('button', { class: 'btn small', onclick: () => { if (starters.length < 8) { starters.push({ label: '', icon: '', prompt: '' }); drawStarters(); } } }, 'Add starter'),
+      h('button', { class: 'btn small', onclick: () => { starters.push({ label: '', icon: '', prompt: '' }); drawStarters(); } }, 'Add starter'),
       errorLine,
       h('div', { class: 'sticky-save' }, reset, save),
     );

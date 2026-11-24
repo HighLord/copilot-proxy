@@ -42,7 +42,7 @@ const ALLOWED_MESSAGE_TYPES = Object.freeze([
   'ResumeInvokeAction', 'ResumeUserInputRequest', 'TriggerUserInputRequest', 'EscapeHatch',
   'TriggerPluginAuth', 'ResumePluginAuth', 'SideBySide', 'ReferencesListComplete',
   'CompleteExtension', 'TriggerExtension', 'SwitchRespondingEndpoint', 'PromotedCapabilities',
-  'NetworkInfo',
+  'NetworkInfo', 'BillingInfo',
 ]);
 
 module.exports = Object.freeze({
@@ -64,15 +64,10 @@ module.exports = Object.freeze({
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36',
 
   REQUEST_TIMEOUT_MS: 120_000,
-  MAX_PROMPT_CHARS: 8_000,
   TOKEN_EXPIRY_SKEW_SECONDS: 60,
-  JSON_BODY_LIMIT: '64kb',
 
   // ---- API for external tools (OpenAI- and Anthropic-compatible, served under /v1) ----
-  API_JSON_BODY_LIMIT: '8mb',
-  // Copilot takes one bounded message per turn, so a harness's context is trimmed to fit.
-  // Raise COPILOT_API_MAX_PROMPT_CHARS only after testing what Copilot really accepts.
-  API_MAX_PROMPT_CHARS: Number(process.env.COPILOT_API_MAX_PROMPT_CHARS) || 8_000,
+
   API_MAX_CONCURRENT_PER_USER: 3,
   API_MAX_KEYS_PER_USER: 10,
   // Copilot features a harness must not trigger: its code sandbox, and the memory writer/reader
@@ -80,14 +75,10 @@ module.exports = Object.freeze({
   API_DISABLED_OPTIONS_PATTERN: /code_interpreter|^update_memory_plugin$|^enable_inferred_memory_read$/,
   SSE_HEARTBEAT_MS: 15_000,
 
-  MAX_SYSTEM_PROMPT_CHARS: 3_000,
-  MAX_API_INSTRUCTIONS_CHARS: 3_000,
-  MAX_CUSTOM_INSTRUCTIONS_CHARS: 1_500,
-  MAX_MEMORY_ITEMS: 100,
-  MAX_MEMORY_CHARS: 400,
-  // How much of the 8k message budget memories may use when injected.
-  MEMORY_PROMPT_BUDGET_CHARS: 2_000,
-  MAX_TITLE_CHARS: 120,
+  // ---- Agent Coder ----
+  // The custom agent created by the user. Used when the UI toggle is set to "Agent Coder".
+  CODER_AGENT: process.env.COPILOT_CODER_AGENT ?? 'T_b79f21c7-24cb-fa4d-48b8-f7052bea670c.d2fa365c-c4f6-41e1-89e7-d545851e9850.gpt.51b2ee5c-db4d-4378-b9f6-3bde7a6865d6@MOS3',
+
 
   // ---- sign-in ----
   // There is no server-side browser. A Copilot session only ever arrives two ways: the browser
@@ -115,7 +106,6 @@ module.exports = Object.freeze({
   LOGIN_AUTHORITY: 'https://login.microsoftonline.com',
   // Copilot's upload folder is the "copilotuploads" special folder (→ "Microsoft Copilot Chat Files").
   UPLOAD_FOLDER_PATH: 'copilotuploads',
-  MAX_UPLOAD_BYTES: Number(process.env.COPILOT_MAX_UPLOAD_BYTES) || 100 * 1024 * 1024,
   GRAPH_TOKEN_EXPIRY_SKEW_SECONDS: 120,
 
   SESSION_COOKIE_NAME: 'cp_session',

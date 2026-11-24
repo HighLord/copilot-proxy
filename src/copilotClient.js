@@ -22,7 +22,7 @@ class CopilotError extends Error {
   }
 }
 
-function buildUrl({ session, conversationId, requestId, sessionId, urlParams = {} }) {
+function buildUrl({ session, conversationId, requestId, sessionId, urlParams = {}, agent = null }) {
   const params = new URLSearchParams({
     chatsessionid: requestId,
     XRoutingParameterSessionKey: session.oid,
@@ -39,7 +39,12 @@ function buildUrl({ session, conversationId, requestId, sessionId, urlParams = {
   params.set('agentHost', 'Bizchat.FullScreen');
   params.set('licenseType', 'Starter');
   params.set('isEdu', 'false');
-  params.set('agent', 'web');
+  if (agent) {
+    params.set('agent', 'Agent');
+    params.set('gptId', agent);
+  } else {
+    params.set('agent', 'web');
+  }
   params.set('scenario', 'OfficeWebIncludedCopilot');
   for (const [key, value] of Object.entries(urlParams)) {
     if (key !== 'access_token') params.set(key, String(value));
@@ -73,8 +78,10 @@ function buildOptionsSets(mode) {
   return [...new Set([...config.OPTIONS_SETS.filter((option) => !removed.has(option)), ...(mode.addOptionsSets ?? [])])];
 }
 
-function buildChatArguments({ prompt, requestId, sessionId, mode, messageAnnotations = [] }) {
+function buildChatArguments({ prompt, requestId, sessionId, mode, messageAnnotations = [], agent = null }) {
   const clientInfo = { ...config.CLIENT_INFO, clientSessionId: sessionId };
+  const agentId = agent ? agent.replace(/@[^@]+$/, '') : null;
+  const agentSource = agent ? (agent.split('@')[1] ?? 'MOS3') : null;
   const args = {
     source: 'officeweb',
     clientCorrelationId: requestId,
@@ -85,7 +92,7 @@ function buildChatArguments({ prompt, requestId, sessionId, mode, messageAnnotat
     extraExtensionParameters: {},
     allowedMessageTypes: config.ALLOWED_MESSAGE_TYPES,
     sliceIds: [],
-    threadLevelGptId: {},
+    threadLevelGptId: agent ? { id: agentId, source: agentSource } : {},
     requestId,
     traceId: requestId,
     isStartOfSession: false,
@@ -106,7 +113,6 @@ function buildChatArguments({ prompt, requestId, sessionId, mode, messageAnnotat
       connectedFederatedConnections: ['dummyId'],
       clientInfo,
     },
-    plugins: [{ Id: 'BingWebSearch', Source: 'BuiltIn' }],
     isSbsSupported: true,
     // The `tone` field is what actually selects the model mode on the wire (captured from the
     // browser): "Gpt_5_6_Chat" = quick response, "Gpt_5_6_Reasoning" = think. argOverrides can
@@ -115,6 +121,19 @@ function buildChatArguments({ prompt, requestId, sessionId, mode, messageAnnotat
     renderReferencesBehindEOS: true,
     disconnectBehavior: 'continue',
   };
+
+  if (agent) {
+    // Agent mode: provide gpts array, omit BingWebSearch plugin
+    args.gpts = [{
+      id: agentId,
+      source: agentSource,
+      version: '1.0.0',
+      clientOverrides: { capabilities: [] },
+      metaOSGlobalIdentifier: agentId,
+    }];
+  } else {
+    args.plugins = [{ Id: 'BingWebSearch', Source: 'BuiltIn' }];
+  }
 
   // Per-mode overrides come from the admin panel. They are applied last so a mode can change anything
   // captured from the browser, then the fields this proxy owns are pinned again.
@@ -135,11 +154,11 @@ function encodeFrame(payload) {
  * Calls onDelta(text) for each chunk and resolves with the full reply text.
  * Opens one socket per turn, matching what the browser does.
  */
-function streamChat({ session, prompt, conversationId, onDelta, onStatus, signal, mode = {}, messageAnnotations = [] }) {
+function streamChat({ session, prompt, conversationId, onDelta, onStatus, signal, mode = {}, messageAnnotations = [], agent = null }) {
   return new Promise((resolve, reject) => {
     const requestId = randomUUID().replaceAll('-', '');
     const sessionId = randomUUID();
-    const { url, redacted, redactedParams } = buildUrl({ session, conversationId, requestId, sessionId, urlParams: mode.urlParams });
+    const { url, redacted, redactedParams } = buildUrl({ session, conversationId, requestId, sessionId, urlParams: mode.urlParams, agent });
     const debug = createDebugLog(`${mode.id ?? 'mode'}-${conversationId.slice(0, 8)}`);
     debug.log('connect', { url: redacted, params: redactedParams });
     const idleTimeoutMs = mode.timeoutMs ?? config.REQUEST_TIMEOUT_MS;
@@ -234,7 +253,7 @@ function streamChat({ session, prompt, conversationId, onDelta, onStatus, signal
           handshakeDone = true;
           socket.send(encodeFrame({ type: config.SIGNALR_TYPE_PING }));
           const invocation = {
-            arguments: [buildChatArguments({ prompt, requestId, sessionId, mode, messageAnnotations })],
+            arguments: [buildChatArguments({ prompt, requestId, sessionId, mode, messageAnnotations, agent })],
             invocationId: '0',
             target: CHAT_MESSAGE_TARGET,
             type: config.SIGNALR_TYPE_INVOCATION,
@@ -310,4 +329,4 @@ function streamChat({ session, prompt, conversationId, onDelta, onStatus, signal
   });
 }
 
-module.exports = { streamChat, CopilotError, buildChatArguments };
+module.exports = { streamChat, CopilotError, buildChatArguments, buildUrl };

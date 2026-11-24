@@ -8,9 +8,6 @@ class ValidationError extends Error {
   }
 }
 
-const MAX_LIST_ITEMS = 200;
-const MAX_JSON_CHARS = 20_000;
-
 function checkString(value, max, field, { allowEmpty = true } = {}) {
   if (typeof value !== 'string') throw new ValidationError(`${field} must be a string`);
 
@@ -19,18 +16,13 @@ function checkString(value, max, field, { allowEmpty = true } = {}) {
 }
 
 function checkStringList(value, field) {
-  if (!Array.isArray(value) || value.length > MAX_LIST_ITEMS) {
-    throw new ValidationError(`${field} must be a list of at most ${MAX_LIST_ITEMS} strings`);
-  }
-  return value.map((item) => checkString(item, 200, field).trim()).filter(Boolean);
+  if (!Array.isArray(value)) throw new ValidationError(`${field} must be a list of strings`);
+  return value.map((item) => checkString(item, undefined, field).trim()).filter(Boolean);
 }
 
 function checkPlainObject(value, field) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     throw new ValidationError(`${field} must be a JSON object`);
-  }
-  if (JSON.stringify(value).length > MAX_JSON_CHARS) {
-    throw new ValidationError(`${field} is too large`);
   }
   return JSON.parse(JSON.stringify(value));
 }

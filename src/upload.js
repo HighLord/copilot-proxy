@@ -113,10 +113,7 @@ async function getGraphToken(session) {
 // Uploads `data` to the Copilot upload folder and returns { itemId, siteId, webId, listId, name, url, annotation }.
 async function uploadFile({ session, name, data, mimeType = 'application/octet-stream' }) {
   const buffer = Buffer.isBuffer(data) ? data : Buffer.from(data);
-  if (buffer.length > config.MAX_UPLOAD_BYTES) {
-    throw new UploadError(`File is ${buffer.length} bytes; the limit is ${config.MAX_UPLOAD_BYTES}.`, 413);
-  }
-  const cleanName = String(name ?? 'file').replace(/[\\/:*?"<>|]/g, '_').slice(0, 255) || 'file';
+  const cleanName = String(name ?? 'file').replace(/[\\/:*?"<>|]/g, '_') || 'file';
   const { token } = await getGraphToken(session);
   const headers = { authorization: `Bearer ${token}` };
 

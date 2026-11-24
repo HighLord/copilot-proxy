@@ -19,11 +19,22 @@
           continue;
         }
         if (!key || !value) continue;
-        if (!found.refresh && /refreshtoken/i.test(key)) found.refresh = value;
-        if (value.split('.').length === 3 && value.length > 120) found.jwts.push(value);
+        // MSAL stores credential objects as JSON; unwrap `.secret` if present before checking.
+        let effectiveValue = value;
+        if (value && value.trim().startsWith('{')) {
+          try { const obj = JSON.parse(value); if (obj.secret) effectiveValue = obj.secret; } catch { /* use raw */ }
+        }
+        if (!found.refresh && /refreshtoken/i.test(key)) found.refresh = effectiveValue;
+        if (effectiveValue.split('.').length === 3 && effectiveValue.length > 120) found.jwts.push(effectiveValue);
         if (!found.spoHost) {
-          const match = key.match(/([a-z0-9.-]+-my\.sharepoint\.com)/i);
-          if (match) found.spoHost = match[1].toLowerCase();
+          const keyMatch = key.match(/([a-z0-9.-]+-my\.sharepoint\.com)/i);
+          if (keyMatch) {
+            found.spoHost = keyMatch[1].toLowerCase();
+          } else {
+            // Also check the value (MSAL records may embed the host in an authority field)
+            const valMatch = value.match(/([a-z0-9.-]+-my\.sharepoint\.com)/i);
+            if (valMatch) found.spoHost = valMatch[1].toLowerCase();
+          }
         }
       }
     }

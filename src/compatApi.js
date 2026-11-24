@@ -49,7 +49,7 @@ const isObject = (value) => value !== null && typeof value === 'object' && !Arra
 // Attachments are LocalFile annotations produced by POST /v1/files (or /api/upload). Accept either
 // `{ id, name, url }` triples or the full annotation object; messageAnnotationType is pinned.
 function normalizeAttachments(attachments) {
-  return (Array.isArray(attachments) ? attachments.slice(0, 20) : [])
+  return (Array.isArray(attachments) ? attachments : [])
     .map((a) => ({
       id: String(a?.id ?? '').trim(),
       text: String(a?.name ?? a?.text ?? '').trim(),
@@ -433,7 +433,7 @@ function createCompatRouter(deps) {
   });
 
   // After authentication, so an anonymous caller cannot make the server read a large body.
-  router.use(express.json({ limit: config.API_JSON_BODY_LIMIT }));
+  router.use(express.json({ limit: Infinity }));
 
   // Copilot's own sandbox, memory writer and web search are removed: the harness's tools are the only ones in play.
   function modeFor(modeId) {
@@ -470,7 +470,7 @@ function createCompatRouter(deps) {
     const started = Date.now();
 
     const instructions = String(deps.getAdmin().apiInstructions ?? '');
-    const { prompt, stats } = renderPrompt({ ...canonical, instructions, budget: config.API_MAX_PROMPT_CHARS });
+    const { prompt, stats } = renderPrompt({ ...canonical, instructions });
     // Reported from what the harness sent, so its own context accounting stays meaningful.
     const requestChars = JSON.stringify(body.messages).length + JSON.stringify(body.system ?? '').length + JSON.stringify(body.tools ?? '').length;
     const usage = { inputTokens: estimateTokens(requestChars), outputTokens: 0 };
@@ -558,7 +558,7 @@ function createCompatRouter(deps) {
   // query string (OpenAI's own endpoint uses multipart; this proxy accepts raw bytes instead). The
   // returned `id` is the LocalFile annotation id — pass it back via the `attachments` field of a
   // chat request to have Copilot read the file.
-  router.post('/files', express.raw({ type: () => true, limit: config.MAX_UPLOAD_BYTES }), wrap(async (req, res) => {
+  router.post('/files', express.raw({ type: () => true, limit: Infinity }), wrap(async (req, res) => {
     const name = String(req.query?.filename ?? req.query?.name ?? '').trim();
     if (!name) throw invalid('filename query parameter is required');
     if (!req.body || req.body.length === 0) throw invalid('Request body must be the file bytes');

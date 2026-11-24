@@ -42,7 +42,7 @@ app.use('/v1', createCompatRouter({
   mock: config.MOCK,
 }));
 
-app.use(express.json({ limit: config.JSON_BODY_LIMIT }));
+app.use(express.json({ limit: Infinity }));
 
 // ---------- session cookie ----------
 
@@ -257,9 +257,9 @@ api.get('/bootstrap', (req, res) => {
     starters: admin.starters,
     preferences: userStore.publicPreferences(req.userEmail),
     identity: { email: req.userEmail, name: st.name },
-    maxPromptChars: config.MAX_PROMPT_CHARS,
     adminKeyRequired: Boolean(config.ADMIN_API_KEY),
     mock: config.MOCK,
+    coderAgent: config.CODER_AGENT,
   });
 });
 
@@ -346,7 +346,7 @@ api.delete('/keys/:id', (req, res) => {
 
 // Upload a file to the Copilot uploads folder and get back the annotation used to attach it to a
 // chat message. The request body is the raw file bytes; the filename comes from the query string.
-api.post('/upload', express.raw({ type: () => true, limit: config.MAX_UPLOAD_BYTES }), handler(async (req, res) => {
+api.post('/upload', express.raw({ type: () => true, limit: Infinity }), handler(async (req, res) => {
   const name = String(req.query?.name ?? '').trim();
   if (!name) throw httpError(HTTP_BAD_REQUEST, 'name query parameter is required');
   if (!req.body || req.body.length === 0) throw httpError(HTTP_BAD_REQUEST, 'Request body must be the file bytes');
@@ -393,7 +393,7 @@ function badRequest(res, message) {
 }
 
 app.post('/chat', requireSession, async (req, res) => {
-  const { prompt, conversationId: requestedId, mode: requestedMode, attachments: rawAttachments } = req.body ?? {};
+  const { prompt, conversationId: requestedId, mode: requestedMode, attachments: rawAttachments, agent: requestedAgent } = req.body ?? {};
   const admin = adminStore.getAdmin();
 
   if (requestedId !== undefined && !UUID_PATTERN.test(String(requestedId))) {
@@ -406,7 +406,7 @@ app.post('/chat', requireSession, async (req, res) => {
   }
   // Attachments are LocalFile annotations produced by POST /api/upload. Each needs an id, a name
   // and the file URL; messageAnnotationType is pinned to "LocalFile" so a caller cannot spoof it.
-  const messageAnnotations = (Array.isArray(rawAttachments) ? rawAttachments.slice(0, 20) : [])
+  const messageAnnotations = (Array.isArray(rawAttachments) ? rawAttachments : [])
     .map((a) => ({
       id: String(a?.id ?? '').trim(),
       text: String(a?.name ?? a?.text ?? '').trim(),
@@ -433,6 +433,8 @@ app.post('/chat', requireSession, async (req, res) => {
 
   const modeId = requestedMode ?? admin.defaultMode;
   const modeConfig = { ...admin.modes[modeId], id: modeId };
+  // Resolve the agent: if the request says 'coder', use the configured CODER_AGENT id.
+  const agentId = (requestedAgent === 'coder' && config.CODER_AGENT) ? config.CODER_AGENT : null;
 
   // Instructions are sent when the conversation starts and again whenever they change, because
   // Copilot keeps the earlier turns on its side and would otherwise never see the update.
@@ -471,6 +473,7 @@ app.post('/chat', requireSession, async (req, res) => {
       isNew,
       title: afterUser?.title ?? 'New chat',
       mode: modeId,
+      agent: agentId ?? null,
       userMessageId: userMessage.id,
       assistantMessageId,
     });
@@ -492,6 +495,7 @@ app.post('/chat', requireSession, async (req, res) => {
         conversationId,
         mode: modeConfig,
         messageAnnotations,
+        agent: agentId,
         signal: abortController.signal,
         onDelta: (delta) => {
           text += delta;

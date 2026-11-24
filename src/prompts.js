@@ -9,15 +9,7 @@ function hashText(text) {
 
 // Newest memories win when the budget is tight; the result is returned oldest-first.
 function selectMemories(memories) {
-  const chosen = [];
-  let used = 0;
-  for (const memory of [...memories].sort((a, b) => b.createdAt.localeCompare(a.createdAt))) {
-    const cost = memory.text.length + 3;
-    if (used + cost > config.MEMORY_PROMPT_BUDGET_CHARS) break;
-    chosen.push(memory.text);
-    used += cost;
-  }
-  return chosen.reverse();
+  return [...memories].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).map((memory) => memory.text);
 }
 
 /**

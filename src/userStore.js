@@ -44,9 +44,9 @@ function saveUser(email) {
 function updatePreferences(email, input) {
   if (input === null || typeof input !== 'object') throw new ValidationError('Body must be a JSON object');
   const current = getUser(email);
-  if ('displayName' in input) current.displayName = checkString(input.displayName, 60, 'displayName').trim();
+  if ('displayName' in input) current.displayName = checkString(input.displayName, undefined, 'displayName').trim();
   if ('customInstructions' in input) {
-    current.customInstructions = checkString(input.customInstructions, config.MAX_CUSTOM_INSTRUCTIONS_CHARS, 'customInstructions');
+    current.customInstructions = checkString(input.customInstructions, undefined, 'customInstructions');
   }
   if ('memoryEnabled' in input) {
     if (typeof input.memoryEnabled !== 'boolean') throw new ValidationError('memoryEnabled must be true or false');
@@ -67,10 +67,7 @@ function listMemories(email) {
 
 function addMemory(email, text) {
   const current = getUser(email);
-  const clean = checkString(text, config.MAX_MEMORY_CHARS, 'text', { allowEmpty: false }).trim();
-  if (current.memories.length >= config.MAX_MEMORY_ITEMS) {
-    throw new ValidationError(`You can store at most ${config.MAX_MEMORY_ITEMS} memories`);
-  }
+  const clean = checkString(text, undefined, 'text', { allowEmpty: false }).trim();
   const now = new Date().toISOString();
   const memory = { id: randomUUID(), text: clean, createdAt: now, updatedAt: now };
   current.memories.push(memory);
@@ -81,7 +78,7 @@ function addMemory(email, text) {
 function updateMemory(email, id, text) {
   const memory = getUser(email).memories.find((item) => item.id === id);
   if (!memory) return null;
-  memory.text = checkString(text, config.MAX_MEMORY_CHARS, 'text', { allowEmpty: false }).trim();
+  memory.text = checkString(text, undefined, 'text', { allowEmpty: false }).trim();
   memory.updatedAt = new Date().toISOString();
   saveUser(email);
   return memory;

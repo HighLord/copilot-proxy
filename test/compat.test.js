@@ -755,3 +755,13 @@ test('auth: a pasted refresh token is what upload.js needs to stop refusing uplo
   const session = auth.getSession(email);
   assert.equal(session.refreshToken, 'r-1', 'the refresh token pasted under Advanced must reach the stored session');
 });
+
+test('sign-in UI: email is always the first step and token entry is only shown after an uncaptured email', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+  assert.doesNotMatch(source, /Paste a token instead/);
+  assert.match(source, /postAuth\('\/api\/auth\/login', \{ email, async: true \}\)/);
+  assert.match(source, /if \(err\.status === 400\) drawPaste\(email,/);
+  assert.match(source, /function drawPaste\(email, message = ''\)/);
+  assert.match(source, /email:\s*email/);
+  assert.match(source, /store\.get\('email'\)/);
+});
