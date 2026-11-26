@@ -42,7 +42,7 @@ const ALLOWED_MESSAGE_TYPES = Object.freeze([
   'ResumeInvokeAction', 'ResumeUserInputRequest', 'TriggerUserInputRequest', 'EscapeHatch',
   'TriggerPluginAuth', 'ResumePluginAuth', 'SideBySide', 'ReferencesListComplete',
   'CompleteExtension', 'TriggerExtension', 'SwitchRespondingEndpoint', 'PromotedCapabilities',
-  'NetworkInfo',
+  'NetworkInfo', 'BillingInfo',
 ]);
 
 module.exports = Object.freeze({
@@ -74,6 +74,10 @@ module.exports = Object.freeze({
   // (so harness traffic never ends up in, or draws on, the person's own Copilot memory).
   API_DISABLED_OPTIONS_PATTERN: /code_interpreter|^update_memory_plugin$|^enable_inferred_memory_read$/,
   SSE_HEARTBEAT_MS: 15_000,
+
+  // ---- Agent Coder ----
+  // The custom agent created by the user. Used when the UI toggle is set to "Agent Coder".
+  CODER_AGENT: process.env.COPILOT_CODER_AGENT ?? 'T_b79f21c7-24cb-fa4d-48b8-f7052bea670c.d2fa365c-c4f6-41e1-89e7-d545851e9850.gpt.51b2ee5c-db4d-4378-b9f6-3bde7a6865d6@MOS3',
 
 
   // ---- sign-in ----

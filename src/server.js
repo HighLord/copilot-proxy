@@ -259,6 +259,7 @@ api.get('/bootstrap', (req, res) => {
     identity: { email: req.userEmail, name: st.name },
     adminKeyRequired: Boolean(config.ADMIN_API_KEY),
     mock: config.MOCK,
+    coderAgent: config.CODER_AGENT,
   });
 });
 
@@ -392,7 +393,7 @@ function badRequest(res, message) {
 }
 
 app.post('/chat', requireSession, async (req, res) => {
-  const { prompt, conversationId: requestedId, mode: requestedMode, attachments: rawAttachments } = req.body ?? {};
+  const { prompt, conversationId: requestedId, mode: requestedMode, attachments: rawAttachments, agent: requestedAgent } = req.body ?? {};
   const admin = adminStore.getAdmin();
 
   if (requestedId !== undefined && !UUID_PATTERN.test(String(requestedId))) {
@@ -432,6 +433,8 @@ app.post('/chat', requireSession, async (req, res) => {
 
   const modeId = requestedMode ?? admin.defaultMode;
   const modeConfig = { ...admin.modes[modeId], id: modeId };
+  // Resolve the agent: if the request says 'coder', use the configured CODER_AGENT id.
+  const agentId = (requestedAgent === 'coder' && config.CODER_AGENT) ? config.CODER_AGENT : null;
 
   // Instructions are sent when the conversation starts and again whenever they change, because
   // Copilot keeps the earlier turns on its side and would otherwise never see the update.
@@ -455,6 +458,7 @@ app.post('/chat', requireSession, async (req, res) => {
     await conversations.create(req.userEmail, conversationId);
     const afterUser = await conversations.mutate(req.userEmail, conversationId, (conv) => {
       if (conv.messages.length === 0) conv.title = makeTitle(prompt);
+      if (agentId) conv.agent = agentId;
       conv.messages.push(userMessage);
     }, { touch: true });
 
@@ -470,6 +474,7 @@ app.post('/chat', requireSession, async (req, res) => {
       isNew,
       title: afterUser?.title ?? 'New chat',
       mode: modeId,
+      agent: agentId ?? null,
       userMessageId: userMessage.id,
       assistantMessageId,
     });
@@ -491,6 +496,7 @@ app.post('/chat', requireSession, async (req, res) => {
         conversationId,
         mode: modeConfig,
         messageAnnotations,
+        agent: agentId,
         signal: abortController.signal,
         onDelta: (delta) => {
           text += delta;
@@ -529,6 +535,7 @@ app.post('/chat', requireSession, async (req, res) => {
         createdAt: new Date().toISOString(),
         durationMs: Date.now() - startedAt,
       };
+      if (agentId) reply.agent = agentId;
       if (reasoning) reply.reasoning = reasoning;
       if (outcome === 'error') reply.error = failure.message;
       conv.messages.push(reply);

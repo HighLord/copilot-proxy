@@ -33,6 +33,7 @@ function metaOf(conv) {
     createdAt: conv.createdAt,
     updatedAt: conv.updatedAt,
     pinned: Boolean(conv.pinned),
+    agent: conv.agent ?? null,
     messageCount: conv.messages.length,
   };
 }

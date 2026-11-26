@@ -13,8 +13,9 @@ const sleep = (ms, signal) =>
     }, { once: true });
   });
 
-async function streamChat({ prompt, onDelta, onStatus, signal, mode = {} }) {
+async function streamChat({ prompt, onDelta, onStatus, signal, mode = {}, agent = null }) {
   const deep = mode.id === 'deep';
+  const isAgent = Boolean(agent);
   if (prompt.includes('/fail')) {
     await sleep(300, signal);
     throw new CopilotError('Mock upstream failure');
@@ -26,7 +27,7 @@ async function streamChat({ prompt, onDelta, onStatus, signal, mode = {} }) {
   const hasInstructions = prompt.startsWith('Standing instructions') || prompt.startsWith('Updated instructions') || prompt.includes("The user's message follows.");
   const userText = prompt.split('---\n').pop().slice(0, 300);
   const reply = [
-    `**${deep ? 'Deep' : 'Quick'} mock reply.** You said: "${userText}"`,
+    `**${deep ? 'Deep' : 'Quick'}${isAgent ? ' Agent Coder' : ' mock'} reply.** You said: "${userText}"`,
     '',
     `Instructions injected: **${hasInstructions ? 'yes' : 'no'}**`,
     '',

@@ -74,6 +74,7 @@
     conversations: [],
     current: null, // { id, title, pinned, messages } or null for a fresh chat
     mode: store.get('mode', ''),
+    agent: store.get('agent', 'normal'), // 'normal' | 'coder'
     attachments: [], // pending file attachments: [{ id, name, url }] (LocalFile annotations)
     search: '',
     streaming: false,
@@ -436,7 +437,8 @@
       } else toast('Could not copy');
     });
     const label = modeInfo(message.mode)?.label;
-    return h('div', { class: 'actions' }, message.text ? copy : null, label ? h('span', { class: 'mode-tag' }, label) : null);
+    const agentTag = message.agent ? h('span', { class: 'agent-tag', html: `${icon('code', 12)} Agent Coder` }) : null;
+    return h('div', { class: 'actions' }, message.text ? copy : null, label ? h('span', { class: 'mode-tag' }, label) : null, agentTag);
   }
 
   function reasoningEl(reasoning) {
@@ -521,6 +523,18 @@
   window.addEventListener('popstate', route);
 
   // ---------- composer ----------
+  function updateAgentToggle() {
+    const isCoder = state.agent === 'coder';
+    $('toggleNormal')?.classList.toggle('active', !isCoder);
+    $('toggleCoder')?.classList.toggle('active', isCoder);
+  }
+
+  function setAgent(target) {
+    state.agent = target;
+    store.set('agent', target);
+    updateAgentToggle();
+  }
+
   function updateComposer() {
     const input = $('input');
     input.style.height = 'auto';
@@ -748,7 +762,7 @@
         method: 'POST',
         signal: controller.signal,
         headers: { ...authHeaders(false), 'content-type': 'application/json' },
-        body: JSON.stringify({ prompt: text, conversationId: conv.id ?? undefined, mode: modeId, attachments }),
+        body: JSON.stringify({ prompt: text, conversationId: conv.id ?? undefined, mode: modeId, agent: state.agent === 'coder' ? 'coder' : undefined, attachments }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
@@ -761,6 +775,7 @@
             conv.title = data.title;
             userMessage.id = data.userMessageId;
             assistantId = data.assistantMessageId;
+            if (data.agent) conv.agent = data.agent;
             if (data.isNew) {
               history.replaceState(null, '', `#/c/${conv.id}`);
               state.conversations.unshift({ id: conv.id, title: conv.title, pinned: false, updatedAt: new Date().toISOString(), messageCount: 1 });
@@ -819,6 +834,7 @@
         role: 'assistant',
         text: reply,
         mode: modeId,
+        agent: conv.agent ?? null,
         status: failure ? 'error' : finalStatus,
         error: failure?.message,
       };
@@ -870,6 +886,11 @@
       newChat();
     }
   });
+
+  // ---------- agent toggle wiring ----------
+  $('toggleNormal')?.addEventListener('click', () => setAgent('normal'));
+  $('toggleCoder')?.addEventListener('click', () => setAgent('coder'));
+  updateAgentToggle();
 
   async function signOut() {
     try { await fetch('/api/auth/signout', { method: 'POST' }); } catch { /* offline */ }

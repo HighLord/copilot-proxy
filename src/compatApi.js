@@ -510,12 +510,14 @@ function createCompatRouter(deps) {
         }
       };
       if (stream) sink.open();
+      const agent = (body.agent === 'coder' || /coder|agent/i.test(model)) && config.CODER_AGENT ? config.CODER_AGENT : null;
       await deps.streamChat({
         session,
         prompt,
         conversationId: crypto.randomUUID(),
         mode: modeFor(modeId),
         messageAnnotations: normalizeAttachments(body.attachments),
+        agent,
         signal: abort.signal,
         onDelta: (delta) => emit(parser.push(delta)),
         onStatus: (status) => { if (status?.text) sink.reasoning(status.text); },
