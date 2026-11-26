@@ -56,21 +56,30 @@ function buildFileAnnotation({ itemId, siteId, webId, listId, name, url }) {
 
 // --- Graph token acquisition ---------------------------------------------------------------------
 
+function isGraphAudience(jwt) {
+  try {
+    const parts = String(jwt).split('.');
+    if (parts.length !== 3) return false;
+    const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+    const aud = String(claims.aud ?? '').toLowerCase();
+    return aud.includes('graph.microsoft.com') || aud === '00000003-0000-0000-c000-000000000000';
+  } catch {
+    return false;
+  }
+}
+
 function tokenIsValid(rec) {
-  return Boolean(rec && rec.graphToken && (rec.graphTokenExp - config.GRAPH_TOKEN_EXPIRY_SKEW_SECONDS) > Math.floor(Date.now() / 1000));
+  return Boolean(
+    rec && rec.graphToken
+    && (rec.graphTokenExp - config.GRAPH_TOKEN_EXPIRY_SKEW_SECONDS) > Math.floor(Date.now() / 1000)
+    && isGraphAudience(rec.graphToken),
+  );
 }
 
-// SharePoint host for a tenant's my-site. Prefer a captured value; fall back to deriving it from the
-// email domain (e.g. someone@contoso.com -> contoso-my.sharepoint.com).
-function sharePointHost(session) {
-  if (session.spoHost) return session.spoHost;
-  const domain = String(session.email ?? '').split('@')[1];
-  if (domain) return `${domain.toLowerCase()}-my.sharepoint.com`;
-  return null;
-}
-
-async function getGraphToken(session) {
-  if (tokenIsValid(session)) return { token: session.graphToken, expiresIn: session.graphTokenExp - Math.floor(Date.now() / 1000) };
+async function getGraphToken(session, { forceRefresh = false } = {}) {
+  if (!forceRefresh && tokenIsValid(session)) {
+    return { token: session.graphToken, expiresIn: session.graphTokenExp - Math.floor(Date.now() / 1000) };
+  }
   if (!session.refreshToken) {
     throw new UploadError(
       'This session has no file-upload token. Re-capture it with the extension, or on the sign-in '
@@ -78,15 +87,13 @@ async function getGraphToken(session) {
       403,
     );
   }
-  const host = sharePointHost(session);
-  if (!host) throw new UploadError('Could not determine the SharePoint host for this account.', 403);
   const params = new URLSearchParams({
     client_id: config.UPLOAD_CLIENT_ID,
     redirect_uri: config.UPLOAD_REDIRECT_URI,
     grant_type: 'refresh_token',
     client_info: '1',
     refresh_token: session.refreshToken,
-    scope: `https://${host}/.default openid profile offline_access`,
+    scope: 'https://graph.microsoft.com/.default openid profile offline_access',
   });
   let res;
   try {
@@ -114,20 +121,26 @@ async function getGraphToken(session) {
 async function uploadFile({ session, name, data, mimeType = 'application/octet-stream' }) {
   const buffer = Buffer.isBuffer(data) ? data : Buffer.from(data);
   const cleanName = String(name ?? 'file').replace(/[\\/:*?"<>|]/g, '_') || 'file';
-  const { token } = await getGraphToken(session);
-  const headers = { authorization: `Bearer ${token}` };
+  let { token } = await getGraphToken(session);
+  let headers = { authorization: `Bearer ${token}` };
 
   // 1. Create an upload session in the Copilot uploads folder.
+  const createSession = async (authHeaders) => fetch(
+    `${config.GRAPH_BASE_URL}/me/drive/special/${config.UPLOAD_FOLDER_PATH}:/${encodeURIComponent(cleanName)}:/createUploadSession`,
+    {
+      method: 'POST',
+      headers: { ...authHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ item: { '@microsoft.graph.conflictBehavior': 'replace', name: cleanName } }),
+    },
+  );
   let createRes;
   try {
-    createRes = await fetch(
-      `${config.GRAPH_BASE_URL}/me/drive/special/${config.UPLOAD_FOLDER_PATH}:/${encodeURIComponent(cleanName)}:/createUploadSession`,
-      {
-        method: 'POST',
-        headers: { ...headers, 'content-type': 'application/json' },
-        body: JSON.stringify({ item: { '@microsoft.graph.conflictBehavior': 'replace', name: cleanName } }),
-      },
-    );
+    createRes = await createSession(headers);
+    if ((createRes.status === 401 || createRes.status === 403) && session.refreshToken) {
+      ({ token } = await getGraphToken(session, { forceRefresh: true }));
+      headers = { authorization: `Bearer ${token}` };
+      createRes = await createSession(headers);
+    }
   } catch (error) {
     throw new UploadError(`Could not reach Microsoft Graph: ${error.message}`);
   }
@@ -137,13 +150,12 @@ async function uploadFile({ session, name, data, mimeType = 'application/octet-s
   const { uploadUrl } = await createRes.json();
   if (!uploadUrl) throw new UploadError('Microsoft Graph returned no upload URL.');
 
-  // 2. Put the bytes.
+  // 2. Put the bytes (the SharePoint uploadSession URL is pre-authenticated; do not send a Graph Bearer token).
   let putRes;
   try {
     putRes = await fetch(uploadUrl, {
       method: 'PUT',
       headers: {
-        authorization: `Bearer ${token}`,
         'content-range': `bytes 0-${buffer.length - 1}/${buffer.length}`,
         'content-type': mimeType,
         prefer: 'ExtractTextOnCommit, pacToken=N',

@@ -63,6 +63,43 @@ function normalizeAttachments(attachments) {
 // Request normalisation: both dialects become one internal shape.
 // ---------------------------------------------------------------------------
 
+function parseDataUrl(url) {
+  const match = /^data:([^;,]+)?(?:;[^,]*)?;base64,(.+)$/i.exec(String(url ?? '').trim());
+  if (!match) return null;
+  const mimeType = match[1] || 'application/octet-stream';
+  const ext = mimeType.split('/')[1]?.split('+')[0] || 'bin';
+  return { mimeType, ext, data: Buffer.from(match[2], 'base64') };
+}
+
+function extractInlineFiles(messages) {
+  const files = [];
+  for (const msg of Array.isArray(messages) ? messages : []) {
+    if (!isObject(msg) || !Array.isArray(msg.content)) continue;
+    for (const part of msg.content) {
+      if (!isObject(part)) continue;
+      if (part.type === 'file' && isObject(part.file) && typeof part.file.file_data === 'string') {
+        const parsed = parseDataUrl(part.file.file_data);
+        const data = parsed ? parsed.data : Buffer.from(part.file.file_data, 'base64');
+        const mimeType = parsed?.mimeType || 'application/octet-stream';
+        const name = String(part.file.filename || `file-${files.length + 1}.${parsed?.ext || 'bin'}`).trim();
+        if (data.length > 0) files.push({ name, data, mimeType });
+      } else if (part.type === 'image_url' && isObject(part.image_url) && typeof part.image_url.url === 'string') {
+        const parsed = parseDataUrl(part.image_url.url);
+        if (parsed && parsed.data.length > 0) {
+          files.push({ name: `image-${files.length + 1}.${parsed.ext}`, data: parsed.data, mimeType: parsed.mimeType });
+        }
+      } else if ((part.type === 'document' || part.type === 'image') && isObject(part.source) && part.source.type === 'base64' && typeof part.source.data === 'string') {
+        const mimeType = String(part.source.media_type || 'application/octet-stream');
+        const ext = mimeType.split('/')[1]?.split('+')[0] || 'bin';
+        const name = String(part.title || `${part.type}-${files.length + 1}.${ext}`).trim();
+        const data = Buffer.from(part.source.data, 'base64');
+        if (data.length > 0) files.push({ name, data, mimeType });
+      }
+    }
+  }
+  return files;
+}
+
 function textOfParts(content) {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
@@ -70,7 +107,12 @@ function textOfParts(content) {
     if (typeof part === 'string') return part;
     if (!isObject(part)) return '';
     if (typeof part.text === 'string' && (part.type === undefined || part.type === 'text' || part.type === 'input_text' || part.type === 'output_text')) return part.text;
-    if (part.type === 'image_url' || part.type === 'image' || part.type === 'input_image') return IMAGE_PLACEHOLDER;
+    if (part.type === 'file' && isObject(part.file)) return `[attached file: ${part.file.filename || 'file'}]`;
+    if (part.type === 'image_url' || part.type === 'image' || part.type === 'input_image') {
+      return (isObject(part.image_url) && /^data:/i.test(part.image_url.url ?? '')) || (isObject(part.source) && part.source.type === 'base64')
+        ? '[attached image]'
+        : IMAGE_PLACEHOLDER;
+    }
     return '';
   }).filter(Boolean).join('\n');
 }
@@ -181,7 +223,7 @@ function normalizeAnthropic(body) {
         } else if (block.type === 'text' && typeof block.text === 'string') {
           userTexts.push(block.text);
         } else if (block.type === 'image' || block.type === 'document') {
-          userTexts.push(IMAGE_PLACEHOLDER);
+          userTexts.push(block.source?.type === 'base64' ? `[attached ${block.type}: ${block.title || block.type}]` : IMAGE_PLACEHOLDER);
         }
       }
       if (userTexts.length > 0) messages.push({ role: 'user', text: userTexts.join('\n') });
@@ -510,13 +552,29 @@ function createCompatRouter(deps) {
         }
       };
       if (stream) sink.open();
+      const inlineFiles = extractInlineFiles(body.messages);
+      const uploadedAnnotations = [];
+      for (const file of inlineFiles) {
+        if (deps.mock || typeof deps.uploadFile !== 'function') {
+          uploadedAnnotations.push({
+            id: `SPO_mock_${crypto.randomUUID()}`,
+            text: file.name,
+            url: `https://example.com/${encodeURIComponent(file.name)}`,
+            messageAnnotationType: 'LocalFile',
+          });
+        } else {
+          const uploaded = await deps.uploadFile({ session, name: file.name, data: file.data, mimeType: file.mimeType });
+          uploadedAnnotations.push(uploaded.annotation);
+        }
+      }
+      const messageAnnotations = [...normalizeAttachments(body.attachments), ...uploadedAnnotations];
       const agent = (body.agent === 'coder' || /coder|agent/i.test(model)) && config.CODER_AGENT ? config.CODER_AGENT : null;
       await deps.streamChat({
         session,
         prompt,
         conversationId: crypto.randomUUID(),
         mode: modeFor(modeId),
-        messageAnnotations: normalizeAttachments(body.attachments),
+        messageAnnotations,
         agent,
         signal: abort.signal,
         onDelta: (delta) => emit(parser.push(delta)),
@@ -567,7 +625,7 @@ function createCompatRouter(deps) {
     const purpose = String(req.query?.purpose ?? 'assistants');
     if (deps.mock || typeof deps.uploadFile !== 'function') {
       const annotation = { id: `SPO_mock_${crypto.randomUUID()}`, text: name, url: `https://example.com/${encodeURIComponent(name)}`, messageAnnotationType: 'LocalFile' };
-      res.status(201).json({ id: annotation.id, object: 'file', filename: name, purpose, bytes: req.body.length, created_at: Math.floor(Date.now() / 1000) });
+      res.status(201).json({ id: annotation.id, object: 'file', filename: name, url: annotation.url, annotation, purpose, bytes: req.body.length, created_at: Math.floor(Date.now() / 1000) });
       return;
     }
     const session = deps.getSession(req.api.email);
@@ -577,7 +635,7 @@ function createCompatRouter(deps) {
       data: req.body,
       mimeType: (req.get('content-type') || 'application/octet-stream').split(';')[0],
     });
-    res.status(201).json({ id: result.annotation.id, object: 'file', filename: result.name, purpose, bytes: req.body.length, created_at: Math.floor(Date.now() / 1000) });
+    res.status(201).json({ id: result.annotation.id, object: 'file', filename: result.name, url: result.url, annotation: result.annotation, purpose, bytes: req.body.length, created_at: Math.floor(Date.now() / 1000) });
   }));
 
   const modelsFor = (req) => (wantsAnthropicShape(req)
