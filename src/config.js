@@ -14,6 +14,31 @@ const CLIENT_INFO = Object.freeze({
   clientPlatformVersion: '10',
 });
 
+// copilot.com (the consumer-facing site) identifies itself to Chathub with a different
+// clientPlatform/clientEntrypoint than the M365/office.com surface above. Captured from the
+// browser's own outgoing invocation frame.
+const CLIENT_INFO_COPILOTCOM = Object.freeze({
+  ...CLIENT_INFO,
+  clientPlatform: 'copilotcom-web',
+  clientEntrypoint: 'copilotcom-officeweb',
+});
+
+// Selects the clientInfo block to send based on which site a session was captured from.
+// Unknown/missing sources fall back to the original copilot.cloud.microsoft identity so existing
+// sessions keep behaving exactly as before.
+const CLIENT_INFO_BY_SOURCE = Object.freeze({
+  'copilot.cloud.microsoft': CLIENT_INFO,
+  'copilot.com': CLIENT_INFO_COPILOTCOM,
+});
+
+// Same idea for the handful of URL query params that differ between the two surfaces: Copilot
+// for M365 (enterprise, paid) reports a "Starter" license, while copilot.com (free consumer tier)
+// reports "Free" and a different scenario id. Captured from each site's own outgoing WebSocket URL.
+const CHATHUB_URL_PROFILES = Object.freeze({
+  'copilot.cloud.microsoft': { licenseType: 'Starter', scenario: 'OfficeWebIncludedCopilot' },
+  'copilot.com': { licenseType: 'Free', scenario: 'OfficeWebFreeConsumerCopilot' },
+});
+
 // Copied from the captured browser request. Copilot may change these at any time.
 const OPTIONS_SETS = Object.freeze([
   'search_result_progress_messages_with_search_queries', 'update_textdoc_response_after_streaming',
@@ -59,7 +84,21 @@ module.exports = Object.freeze({
   TIME_ZONE_OFFSET: Number(process.env.COPILOT_TIME_ZONE_OFFSET ?? 0),
 
   CHATHUB_BASE_URL: 'wss://substrate.office.com/m365Copilot/Chathub',
+  // Both copilot.cloud.microsoft and copilot.com connect to the same Chathub WebSocket host, but
+  // each must present its own site as the WebSocket Origin header. Keyed by session.source
+  // (see authManager.getSession / identity.inspectToken); ORIGIN below stays the default for any
+  // code (e.g. historyClient.js's copilot.cloud.microsoft-only serverFn calls) that only ever
+  // talks to the one site.
   ORIGIN: 'https://copilot.cloud.microsoft',
+  CHATHUB_ORIGINS: Object.freeze({
+    'copilot.cloud.microsoft': 'https://copilot.cloud.microsoft',
+    'copilot.com': 'https://copilot.com',
+  }),
+  // copilot.com's Chathub access_token is an encrypted JWE: its claims (including `exp`) cannot be
+  // read server-side, so a captured copilot.com session is given this fixed lifetime instead.
+  // Copilot itself remains the authority on whether the token actually still works; this only
+  // controls when the proxy asks the user to re-capture a session via the extension.
+  JWE_SESSION_TTL_SECONDS: Number(process.env.COPILOT_JWE_TOKEN_TTL_SECONDS) || 3600,
   USER_AGENT:
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36',
 
@@ -120,6 +159,8 @@ module.exports = Object.freeze({
   SIGNALR_TYPE_CLOSE: 7,
 
   CLIENT_INFO,
+  CLIENT_INFO_BY_SOURCE,
+  CHATHUB_URL_PROFILES,
   OPTIONS_SETS,
   ALLOWED_MESSAGE_TYPES,
   ENTITY_ANNOTATION_TYPES: Object.freeze(['People', 'File', 'Event', 'Email', 'TeamsMessage']),

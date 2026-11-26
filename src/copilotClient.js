@@ -22,7 +22,15 @@ class CopilotError extends Error {
   }
 }
 
+// copilot.cloud.microsoft (enterprise/M365) and copilot.com (free consumer) report different
+// licenseType/scenario values in the WebSocket URL; falls back to the original M365 profile for
+// sessions with no (or an unrecognized) source.
+function resolveChathubUrlProfile(source) {
+  return config.CHATHUB_URL_PROFILES[source] ?? config.CHATHUB_URL_PROFILES['copilot.cloud.microsoft'];
+}
+
 function buildUrl({ session, conversationId, requestId, sessionId, urlParams = {}, agent = null }) {
+  const profile = resolveChathubUrlProfile(session.source);
   const params = new URLSearchParams({
     chatsessionid: requestId,
     XRoutingParameterSessionKey: session.oid,
@@ -37,7 +45,7 @@ function buildUrl({ session, conversationId, requestId, sessionId, urlParams = {
   params.set('source', '"officeweb"');
   params.set('product', 'Office');
   params.set('agentHost', 'Bizchat.FullScreen');
-  params.set('licenseType', 'Starter');
+  params.set('licenseType', profile.licenseType);
   params.set('isEdu', 'false');
   if (agent) {
     params.set('agent', 'Agent');
@@ -45,7 +53,7 @@ function buildUrl({ session, conversationId, requestId, sessionId, urlParams = {
   } else {
     params.set('agent', 'web');
   }
-  params.set('scenario', 'OfficeWebIncludedCopilot');
+  params.set('scenario', profile.scenario);
   for (const [key, value] of Object.entries(urlParams)) {
     if (key !== 'access_token') params.set(key, String(value));
   }
@@ -78,8 +86,8 @@ function buildOptionsSets(mode) {
   return [...new Set([...config.OPTIONS_SETS.filter((option) => !removed.has(option)), ...(mode.addOptionsSets ?? [])])];
 }
 
-function buildChatArguments({ prompt, requestId, sessionId, mode, messageAnnotations = [], agent = null }) {
-  const clientInfo = { ...config.CLIENT_INFO, clientSessionId: sessionId };
+function buildChatArguments({ prompt, requestId, sessionId, mode, messageAnnotations = [], agent = null, clientInfoBase }) {
+  const clientInfo = { ...(clientInfoBase ?? config.CLIENT_INFO), clientSessionId: sessionId };
   const agentId = agent ? agent.replace(/@[^@]+$/, '') : null;
   const agentSource = agent ? (agent.split('@')[1] ?? 'MOS3') : null;
   const args = {
@@ -162,9 +170,14 @@ function streamChat({ session, prompt, conversationId, onDelta, onStatus, signal
     const debug = createDebugLog(`${mode.id ?? 'mode'}-${conversationId.slice(0, 8)}`);
     debug.log('connect', { url: redacted, params: redactedParams });
     const idleTimeoutMs = mode.timeoutMs ?? config.REQUEST_TIMEOUT_MS;
+    // The Chathub WebSocket serves both copilot.cloud.microsoft and copilot.com, but each site must
+    // see its own Origin and client identity reflected back; falls back to the original
+    // copilot.cloud.microsoft values for sessions with no (or an unrecognized) source.
+    const origin = config.CHATHUB_ORIGINS[session.source] ?? config.ORIGIN;
+    const clientInfoBase = config.CLIENT_INFO_BY_SOURCE[session.source] ?? config.CLIENT_INFO;
 
     const socket = new WebSocket(url, {
-      headers: { Origin: config.ORIGIN, 'User-Agent': config.USER_AGENT },
+      headers: { Origin: origin, 'User-Agent': config.USER_AGENT },
     });
 
     let settled = false;
@@ -253,7 +266,7 @@ function streamChat({ session, prompt, conversationId, onDelta, onStatus, signal
           handshakeDone = true;
           socket.send(encodeFrame({ type: config.SIGNALR_TYPE_PING }));
           const invocation = {
-            arguments: [buildChatArguments({ prompt, requestId, sessionId, mode, messageAnnotations, agent })],
+            arguments: [buildChatArguments({ prompt, requestId, sessionId, mode, messageAnnotations, agent, clientInfoBase })],
             invocationId: '0',
             target: CHAT_MESSAGE_TARGET,
             type: config.SIGNALR_TYPE_INVOCATION,

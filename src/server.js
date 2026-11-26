@@ -6,7 +6,7 @@ const express = require('express');
 const config = require('./config');
 const auth = require('./authManager');
 const { sign, verify } = require('./sessionSecret');
-const { parseClaims, identityFromClaims } = require('./identity');
+const { parseClaims, identityFromClaims, inspectToken } = require('./identity');
 const realClient = require('./copilotClient');
 const mockClient = require('./mockClient');
 const conversations = require('./conversationStore');
@@ -128,8 +128,55 @@ app.get('/api/auth/status', (req, res) => {
   const email = currentUser(req);
   if (!email) return res.json({ signedIn: false, mock: config.MOCK });
   const st = auth.getStatus(email);
-  return res.json({ signedIn: st.set && !st.expired, email, name: st.name, expiresAt: st.expiresAt, mock: config.MOCK });
+  return res.json({ signedIn: st.set && !st.expired, email, name: st.name, expiresAt: st.expiresAt, source: st.source, mock: config.MOCK });
 });
+
+const KNOWN_SESSION_SOURCES = new Set(['copilot.cloud.microsoft', 'copilot.com']);
+
+// Builds the session identity for a captured token. copilot.cloud.microsoft tokens are
+// conventional JWTs whose payload carries oid/tid/exp/email, so they are decoded as before.
+// copilot.com tokens are encrypted JWEs — the Chathub WebSocket URL has no readable payload, so
+// the extension instead parses oid/tid out of the WebSocket handshake URL itself and the caller
+// must supply email (and may supply exp); see src/identity.js and the extension's background.js.
+function resolveCapturedIdentity(body, token) {
+  const inspected = inspectToken(token);
+
+  if (inspected.format === 'jwt') {
+    let claims;
+    try {
+      claims = parseClaims(token);
+    } catch (error) {
+      throw httpError(HTTP_BAD_REQUEST, error.message);
+    }
+    const email = String(body.email || claims.upn || claims.email || claims.preferred_username || '').toLowerCase();
+    if (!email) throw httpError(HTTP_BAD_REQUEST, 'Could not determine the account email from the token');
+    return identityFromClaims(claims, email);
+  }
+
+  if (inspected.format === 'jwe') {
+    const oid = typeof body.oid === 'string' ? body.oid.trim() : '';
+    const tid = typeof body.tid === 'string' ? body.tid.trim() : '';
+    const email = String(body.email || '').trim().toLowerCase();
+    if (!oid || !tid) {
+      throw httpError(
+        HTTP_BAD_REQUEST,
+        'This is a copilot.com session token (encrypted JWE) — "oid" and "tid" from the WebSocket '
+        + 'handshake URL are required alongside it. The browser extension supplies these '
+        + 'automatically; a manual paste must include them too.',
+      );
+    }
+    if (!email || !EMAIL_RE.test(email)) {
+      throw httpError(HTTP_BAD_REQUEST, 'A valid "email" is required for a copilot.com session (its token does not carry one)');
+    }
+    const providedExp = Number(body.exp);
+    const exp = Number.isFinite(providedExp) && providedExp > 0
+      ? Math.floor(providedExp)
+      : Math.floor(Date.now() / 1000) + config.JWE_SESSION_TTL_SECONDS;
+    return { oid, tid, exp, email, name: String(body.name || '').trim() || email.split('@')[0] };
+  }
+
+  throw httpError(HTTP_BAD_REQUEST, 'Token is not a recognizable Copilot session token (expected a JWT or JWE access_token)');
+}
 
 // Ingest a captured Copilot session, either from the browser extension or pasted manually.
 // `token` is the Chathub access_token (the credential that actually runs chat); `cookie` /
@@ -150,16 +197,9 @@ async function ingestCaptured(req, res) {
         : 'token is required',
     );
   }
-  let claims;
-  try {
-    claims = parseClaims(token);
-  } catch (error) {
-    throw httpError(HTTP_BAD_REQUEST, error.message);
-  }
-  const email = String(body.email || claims.upn || claims.email || claims.preferred_username || '').toLowerCase();
-  if (!email) throw httpError(HTTP_BAD_REQUEST, 'Could not determine the account email from the token');
-  const identity = identityFromClaims(claims, email);
-  const rec = { ...identity, email: identity.email || email, token, savedAt: new Date().toISOString() };
+  const identity = resolveCapturedIdentity(body, token);
+  const source = KNOWN_SESSION_SOURCES.has(body.source) ? body.source : 'copilot.cloud.microsoft';
+  const rec = { ...identity, email: identity.email, token, source, savedAt: new Date().toISOString() };
   const cookie = body.cookie ?? body.serverFnCookies;
   if (typeof cookie === 'string' && cookie) rec.serverFnCookies = cookie;
   if (typeof body.refreshToken === 'string' && body.refreshToken) rec.refreshToken = body.refreshToken;

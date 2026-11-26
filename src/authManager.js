@@ -71,6 +71,10 @@ function getSession(email) {
     oid: rec.oid,
     tid: rec.tid,
     email: rec.email,
+    // Which site this session was captured from (copilot.cloud.microsoft or copilot.com); picks
+    // the matching WebSocket Origin and clientInfo in copilotClient.js. Defaults to the original
+    // site for sessions saved before this field existed.
+    source: rec.source ?? 'copilot.cloud.microsoft',
     // Optional upload tokens (only present when captured at sign-in).
     refreshToken: rec.refreshToken ?? null,
     graphToken: rec.graphToken ?? null,
@@ -86,13 +90,14 @@ function getSession(email) {
 
 function getStatus(email) {
   const rec = sessions.get(String(email).toLowerCase());
-  if (!rec) return { set: false, expired: false, expiresAt: null, email: null, name: null };
+  if (!rec) return { set: false, expired: false, expiresAt: null, email: null, name: null, source: null };
   return {
     set: true,
     expired: !sessionIsValid(rec),
     expiresAt: rec.exp ? new Date(rec.exp * 1000).toISOString() : null,
     email: rec.email,
     name: rec.name,
+    source: rec.source ?? 'copilot.cloud.microsoft',
   };
 }
 
