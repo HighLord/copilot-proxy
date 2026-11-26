@@ -437,11 +437,3 @@ input, textarea, select { font: inherit; color: inherit; }
 .thinking.working { justify-content: center; margin: 4px 0 14px; }
 .gate .wait-note { font-size: 13px; margin: 0 0 8px; }
 @media (prefers-reduced-motion: reduce) { .gate .working-ic, .thinking .ic { animation-duration: 8s; } }
-
-/* ---------- agent toggle ---------- */
-.chat-toggle { display: inline-flex; align-items: center; gap: 0; border: 0.5px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--bg-elev); flex-shrink: 0; }
-.toggle-btn { padding: 4px 10px; font: 12px/1.4 var(--font-sans); border: none; background: transparent; color: var(--text-2); cursor: pointer; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; transition: background 0.1s, color 0.1s; }
-.toggle-btn.active { background: var(--accent); color: #fff; }
-.toggle-btn:not(.active):hover { background: var(--bg-active); color: var(--text); }
-.chat-agent-ic { color: var(--accent); }
-.actions .agent-tag { font-size: 11.5px; color: var(--text-3); padding: 2px 7px; border-radius: 999px; background: var(--bg-active); border: 0.5px solid var(--border); }

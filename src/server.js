@@ -259,7 +259,6 @@ api.get('/bootstrap', (req, res) => {
     identity: { email: req.userEmail, name: st.name },
     adminKeyRequired: Boolean(config.ADMIN_API_KEY),
     mock: config.MOCK,
-    coderAgent: config.CODER_AGENT,
   });
 });
 
@@ -393,7 +392,7 @@ function badRequest(res, message) {
 }
 
 app.post('/chat', requireSession, async (req, res) => {
-  const { prompt, conversationId: requestedId, mode: requestedMode, attachments: rawAttachments, agent: requestedAgent } = req.body ?? {};
+  const { prompt, conversationId: requestedId, mode: requestedMode, attachments: rawAttachments } = req.body ?? {};
   const admin = adminStore.getAdmin();
 
   if (requestedId !== undefined && !UUID_PATTERN.test(String(requestedId))) {
@@ -433,8 +432,6 @@ app.post('/chat', requireSession, async (req, res) => {
 
   const modeId = requestedMode ?? admin.defaultMode;
   const modeConfig = { ...admin.modes[modeId], id: modeId };
-  // Resolve the agent: if the request says 'coder', use the configured CODER_AGENT id.
-  const agentId = (requestedAgent === 'coder' && config.CODER_AGENT) ? config.CODER_AGENT : null;
 
   // Instructions are sent when the conversation starts and again whenever they change, because
   // Copilot keeps the earlier turns on its side and would otherwise never see the update.
@@ -473,7 +470,6 @@ app.post('/chat', requireSession, async (req, res) => {
       isNew,
       title: afterUser?.title ?? 'New chat',
       mode: modeId,
-      agent: agentId ?? null,
       userMessageId: userMessage.id,
       assistantMessageId,
     });
@@ -495,7 +491,6 @@ app.post('/chat', requireSession, async (req, res) => {
         conversationId,
         mode: modeConfig,
         messageAnnotations,
-        agent: agentId,
         signal: abortController.signal,
         onDelta: (delta) => {
           text += delta;
