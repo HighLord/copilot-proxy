@@ -224,28 +224,29 @@ function firstSentence(text, max) {
   return oneLine(stop > 20 ? flat.slice(0, stop + 1) : flat, max);
 }
 
-function describeType(prop, depth = 0) {
+function describeType(prop, depth = 0, unlimited = false) {
   if (!isPlainObject(prop)) return 'any';
   if (Array.isArray(prop.enum) && prop.enum.length > 0) {
-    return prop.enum.slice(0, 8).map((value) => JSON.stringify(value)).join('|');
+    const items = unlimited ? prop.enum : prop.enum.slice(0, 8);
+    return items.map((value) => JSON.stringify(value)).join('|');
   }
   const alternatives = prop.anyOf ?? prop.oneOf;
-  if (Array.isArray(alternatives)) return [...new Set(alternatives.map((alt) => describeType(alt, depth)))].join('|');
+  if (Array.isArray(alternatives)) return [...new Set(alternatives.map((alt) => describeType(alt, depth, unlimited)))].join('|');
   let { type } = prop;
   if (Array.isArray(type)) type = type.filter((t) => t !== 'null').join('|');
-  if (type === 'array') return `${describeType(prop.items, depth)}[]`;
+  if (type === 'array') return `${describeType(prop.items, depth, unlimited)}[]`;
   if (type === 'object' && isPlainObject(prop.properties) && depth < MAX_SCHEMA_DEPTH) {
-    return `{${schemaParams(prop, depth + 1).map((p) => `${p.name}${p.required ? '' : '?'}: ${p.type}`).join(', ')}}`;
+    return `{${schemaParams(prop, depth + 1, unlimited).map((p) => `${p.name}${p.required ? '' : '?'}: ${p.type}`).join(', ')}}`;
   }
   return type || 'any';
 }
 
-function schemaParams(schema, depth = 0) {
+function schemaParams(schema, depth = 0, unlimited = false) {
   const properties = isPlainObject(schema?.properties) ? schema.properties : {};
   const required = new Set(Array.isArray(schema?.required) ? schema.required : []);
   return Object.entries(properties).map(([name, prop]) => ({
     name,
-    type: describeType(prop, depth),
+    type: describeType(prop, depth, unlimited),
     required: required.has(name),
     description: isPlainObject(prop) ? prop.description ?? '' : '',
   }));
@@ -259,19 +260,21 @@ const TOOL_LEVELS = Object.freeze([
   { description: 0, paramDescription: 0, signatures: false },
 ]);
 
-function renderTools(tools, level) {
+function renderTools(tools, level, unlimited = false) {
   const spec = TOOL_LEVELS[level];
   if (!spec.signatures) return tools.map((tool) => tool.name).join(', ');
   return tools.map((tool) => {
-    const params = schemaParams(tool.parameters);
-    const shown = params.slice(0, MAX_PARAMS_SHOWN)
-      .map((p) => `${p.name}${p.required ? '' : '?'}: ${p.type}`);
-    if (params.length > MAX_PARAMS_SHOWN) shown.push('...');
+    const params = schemaParams(tool.parameters, 0, unlimited);
+    const visibleParams = unlimited ? params : params.slice(0, MAX_PARAMS_SHOWN);
+    const shown = visibleParams.map((p) => `${p.name}${p.required ? '' : '?'}: ${p.type}`);
+    if (!unlimited && params.length > MAX_PARAMS_SHOWN) shown.push('...');
     let block = `- ${tool.name}(${shown.join(', ')})`;
-    if (spec.description > 0 && tool.description) block += `: ${firstSentence(tool.description, spec.description)}`;
+    if (spec.description > 0 && tool.description) {
+      block += `: ${unlimited ? tool.description.trim() : firstSentence(tool.description, spec.description)}`;
+    }
     if (spec.paramDescription > 0) {
-      for (const p of params.slice(0, MAX_PARAMS_SHOWN).filter((item) => item.description)) {
-        block += `\n    ${p.name}: ${oneLine(p.description, spec.paramDescription)}`;
+      for (const p of visibleParams.filter((item) => item.description)) {
+        block += `\n    ${p.name}: ${unlimited ? p.description.trim() : oneLine(p.description, spec.paramDescription)}`;
       }
     }
     return block;
@@ -280,6 +283,9 @@ function renderTools(tools, level) {
 
 // Richest rendering that fits the budget; falls back to names only, then to a cut-off list.
 function fitTools(tools, budget) {
+  if (!Number.isFinite(budget)) {
+    return { text: renderTools(tools, 0, true), level: 0, omitted: 0 };
+  }
   for (let level = 0; level < TOOL_LEVELS.length; level += 1) {
     const text = renderTools(tools, level);
     if (text.length <= budget) return { text, level, omitted: 0 };
@@ -368,9 +374,10 @@ function renderTranscript(messages, budget, caps) {
  * instructions: the proxy owner's own instructions, editable in the web settings. The ONLY prose
  *               guidance injected by this proxy; when empty, nothing is injected.
  */
-function renderPrompt({ system = '', instructions = '', messages, tools = [], toolChoice = 'auto', responseFormat = null, budget }) {
+function renderPrompt({ system = '', instructions = '', messages, tools = [], toolChoice = 'auto', responseFormat = null, budget = Infinity }) {
   if (!Array.isArray(messages) || messages.length === 0) throw new Error('messages must not be empty');
-  const limit = Math.max(MIN_BUDGET_CHARS, budget);
+  const unlimited = !Number.isFinite(budget);
+  const limit = unlimited ? Infinity : Math.max(MIN_BUDGET_CHARS, budget);
   const toolsForbidden = tools.length > 0 && toolChoice === 'none';
   const usableTools = toolsForbidden ? [] : tools;
 
@@ -384,14 +391,14 @@ function renderPrompt({ system = '', instructions = '', messages, tools = [], to
   const protocol = buildToolProtocol({ hasTools: usableTools.length > 0, toolsForbidden, toolChoice, responseFormat });
 
   const fixedOverhead = trimmedInstructions.length + protocol.length + FOOTER.length + SECTION_OVERHEAD_CHARS;
-  let remaining = Math.max(300, limit - fixedOverhead);
+  let remaining = unlimited ? Infinity : Math.max(300, limit - fixedOverhead);
 
   // 3. Tools list.
   let toolStats = { level: -1, omitted: 0 };
   if (usableTools.length > 0) {
-    const fitted = fitTools(usableTools, Math.floor(remaining * TOOLS_SHARE));
+    const fitted = fitTools(usableTools, unlimited ? Infinity : Math.floor(remaining * TOOLS_SHARE));
     sections.push(`TOOLS AVAILABLE THROUGH THE HARNESS:\n${fitted.text}`);
-    remaining -= fitted.text.length;
+    if (!unlimited) remaining -= fitted.text.length;
     toolStats = fitted;
   }
 
@@ -400,24 +407,27 @@ function renderPrompt({ system = '', instructions = '', messages, tools = [], to
   // 4. The harness's own system prompt, passed through (not proxy guidance).
   const trimmedSystem = String(system ?? '').trim();
   if (trimmedSystem) {
-    const text = clip(trimmedSystem, Math.floor(remaining * SYSTEM_SHARE));
-    sections.push(`THE HARNESS'S OWN INSTRUCTIONS (shortened if long):\n${text}`);
-    remaining -= text.length;
+    const text = unlimited ? trimmedSystem : clip(trimmedSystem, Math.floor(remaining * SYSTEM_SHARE));
+    sections.push(`THE HARNESS'S OWN INSTRUCTIONS${unlimited ? '' : ' (shortened if long)'}:\n${text}`);
+    if (!unlimited) remaining -= text.length;
   }
 
-  const transcript = renderTranscript(messages, Math.max(300, remaining), capsFor(limit));
+  const caps = unlimited
+    ? { firstMessage: Infinity, user: Infinity, assistant: Infinity, toolResult: Infinity, callArguments: Infinity }
+    : capsFor(limit);
+  const transcript = renderTranscript(messages, unlimited ? Infinity : Math.max(300, remaining), caps);
   sections.push(`CONVERSATION SO FAR:\n${transcript.text}`);
   sections.push(FOOTER);
 
   let prompt = sections.join('\n\n');
-  if (prompt.length > limit) {
+  if (!unlimited && prompt.length > limit) {
     // Last resort when even the minimum does not fit: cut the middle of the transcript.
     const overflow = prompt.length - limit;
     const shortened = clip(transcript.text, Math.max(100, transcript.text.length - overflow));
     prompt = sections.slice(0, -2).concat(`CONVERSATION SO FAR:\n${shortened}`, FOOTER).join('\n\n');
   }
   // Absolute guarantee: the rendered prompt never exceeds the budget, whatever the harness sends.
-  if (prompt.length > limit) prompt = prompt.slice(0, limit);
+  if (!unlimited && prompt.length > limit) prompt = prompt.slice(0, limit);
   return {
     prompt,
     stats: { chars: prompt.length, omittedMessages: transcript.omitted, toolDetailLevel: toolStats.level, omittedTools: toolStats.omitted },

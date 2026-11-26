@@ -25,7 +25,7 @@ async function streamChat({ prompt, onDelta, onStatus, signal, mode = {}, agent 
     await sleep(1500, signal);
   }
   const hasInstructions = prompt.startsWith('Standing instructions') || prompt.startsWith('Updated instructions') || prompt.includes("The user's message follows.");
-  const userText = prompt.split('---\n').pop().slice(0, 300);
+  const userText = prompt.split('---\n').pop();
   const reply = [
     `**${deep ? 'Deep' : 'Quick'}${isAgent ? ' Agent Coder' : ' mock'} reply.** You said: "${userText}"`,
     '',
