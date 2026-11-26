@@ -5,38 +5,80 @@
   <title>Copilot Proxy Bridge</title>
   <style>
     :root {
-      color-scheme: light dark;
+      color-scheme: light;
       --popup-bg: #ffffff;
-      --surface-bg: #f6f6f6;
-      --field-bg: #f0f0f0;
-      --button-bg: #f2f2f2;
-      --text: #111111;
-      --muted-text: #888888;
-      --border: #cccccc;
+      --surface-bg: #f4f6f8;
+      --field-bg: #ffffff;
+      --button-bg: #eef1f4;
+      --button-hover: #e2e7ec;
+      --text: #17191c;
+      --muted-text: #626a73;
+      --border: #c8ced6;
+      --divider: #dde1e6;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --success: #15803d;
+      --failure: #dc2626;
     }
     @media (prefers-color-scheme: dark) {
       :root {
-        --popup-bg: #1e1e1e;
-        --surface-bg: #2a2a2a;
-        --field-bg: #2f2f2f;
-        --button-bg: #333333;
-        --text: #f0f0f0;
-        --muted-text: #aaaaaa;
-        --border: #444444;
+        color-scheme: dark;
+        --popup-bg: #17191d;
+        --surface-bg: #23262c;
+        --field-bg: #1d2025;
+        --button-bg: #2b2f36;
+        --button-hover: #363b44;
+        --text: #f3f4f6;
+        --muted-text: #aeb5bf;
+        --border: #4a515c;
+        --divider: #343942;
+        --primary: #3b82f6;
+        --primary-hover: #60a5fa;
+        --success: #4ade80;
+        --failure: #f87171;
       }
     }
-    body { font: 13px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; margin: 0; padding: 14px; width: 300px; background: var(--popup-bg); color: var(--text); }
+    body {
+      font: 13px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      margin: 0;
+      padding: 14px;
+      width: 300px;
+      background: var(--popup-bg);
+      color: var(--text);
+    }
     h1 { font-size: 14px; margin: 0 0 10px; }
     label { display: block; font-size: 11px; margin: 10px 0 3px; color: var(--muted-text); }
-    input { box-sizing: border-box; width: 100%; padding: 6px 8px; font: inherit; border: 1px solid var(--border); border-radius: 6px; background: var(--field-bg); color: var(--text); }
+    input {
+      box-sizing: border-box;
+      width: 100%;
+      padding: 6px 8px;
+      font: inherit;
+      color: var(--text);
+      background: var(--field-bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+    input::placeholder { color: var(--muted-text); opacity: 1; }
+    input:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; border-color: transparent; }
     .row { display: flex; gap: 6px; margin-top: 10px; }
-    button { flex: 1; padding: 7px; font: inherit; border: 1px solid var(--border); border-radius: 6px; background: var(--button-bg); color: var(--text); cursor: pointer; }
-    button.primary { background: #2563eb; color: #fff; border-color: #2563eb; }
-    .status { margin-top: 12px; padding: 10px; background: var(--surface-bg); border-radius: 6px; }
+    button {
+      flex: 1;
+      padding: 7px;
+      font: inherit;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--button-bg);
+      cursor: pointer;
+    }
+    button:hover { background: var(--button-hover); }
+    button.primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+    button.primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+    .status { margin-top: 12px; padding: 10px; color: var(--text); background: var(--surface-bg); border: 1px solid var(--divider); border-radius: 6px; }
     .status div { margin: 2px 0; }
-    .ok { color: #16a34a; } .no { color: #dc2626; }
+    .ok { color: var(--success); } .no { color: var(--failure); }
     #result { margin-top: 8px; white-space: pre-wrap; word-break: break-word; font-size: 11px; color: var(--muted-text); }
-    hr { border: none; border-top: 1px solid var(--border); margin: 12px 0; }
+    hr { border: none; border-top: 1px solid var(--divider); margin: 12px 0; }
   </style>
 </head>
 <body>
@@ -47,6 +89,14 @@
   <input id="key" placeholder="optional" spellcheck="false">
   <div class="row">
     <button id="save" class="primary">Save</button>
+  </div>
+
+  <hr>
+
+  <label for="email">Email override (copilot.com only, if not auto-detected)</label>
+  <input id="email" type="email" placeholder="you@example.com" spellcheck="false">
+  <div class="row">
+    <button id="saveEmail" class="primary">Save email</button>
   </div>
 
   <hr>
