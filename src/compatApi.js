@@ -16,19 +16,16 @@ const RETRY_AFTER_SECONDS = 5;
 const IMAGE_PLACEHOLDER = '[image omitted: this endpoint cannot pass images to Copilot]';
 
 const MODELS = Object.freeze([
-  { id: 'copilot', mode: 'quick', displayName: 'Copilot GPT-5.6 (quick response)' },
-  { id: 'copilot-deep', mode: 'deep', displayName: 'Copilot GPT-5.6 (think)' },
+  { id: 'copilot', mode: 'deep', displayName: 'Copilot GPT-5.6 (think, default)' },
+  { id: 'copilot-quick', mode: 'quick', displayName: 'Copilot GPT-5.6 (quick response)' },
 ]);
 // Harnesses send whatever model name they were configured with (Claude Code even picks its own),
-// so any name is accepted. Explicit aliases below map to a known Copilot mode; anything else
-// containing a deep/think/reason token selects the slower reasoning mode.
-const QUICK_MODEL_PATTERN = /(^copilot(-quick)?$)|(^gpt-5\.6(-quick|-chat)?$)|quick/i;
-const DEEP_MODEL_PATTERN = /(^copilot-(deep|think|reasoning)$)|(^gpt-5\.6-(think|reasoning|deep)$)|deep|think|opus|reason/i;
+// so any name is accepted. Think mode is the default for every name; only an explicit quick alias
+// (or any name containing "quick") selects the fast mode.
+const QUICK_MODEL_PATTERN = /quick|^gpt-5\.6-chat$/i;
 
 function resolveModeId(model) {
-  if (QUICK_MODEL_PATTERN.test(model)) return 'quick';
-  if (DEEP_MODEL_PATTERN.test(model)) return 'deep';
-  return 'quick';
+  return QUICK_MODEL_PATTERN.test(model) ? 'quick' : 'deep';
 }
 
 class ApiError extends Error {
@@ -190,14 +187,29 @@ function normalizeOpenAi(body) {
   };
 }
 
+const SYSTEM_LIKE_ROLES = new Set(['system', 'developer']);
+
+// Names what was wrong with a message without echoing its content.
+function describeBadMessage(message) {
+  if (message === null) return 'null';
+  if (!isObject(message)) return typeof message;
+  return `role ${JSON.stringify(message.role ?? null)}`;
+}
+
 function normalizeAnthropic(body) {
   if (!Array.isArray(body.messages) || body.messages.length === 0) throw invalid('messages must be a non-empty array');
-  const system = typeof body.system === 'string' ? body.system : textOfParts(body.system);
+  const systemParts = [typeof body.system === 'string' ? body.system : textOfParts(body.system)].filter(Boolean);
   const messages = [];
   const toolNames = new Map();
-  for (const message of body.messages) {
+  for (const [index, message] of body.messages.entries()) {
+    if (isObject(message) && SYSTEM_LIKE_ROLES.has(message.role)) {
+      // Anthropic proper only takes instructions in `system`, but some harnesses put them in the list.
+      const text = textOfParts(message.content);
+      if (text) systemParts.push(text);
+      continue;
+    }
     if (!isObject(message) || (message.role !== 'user' && message.role !== 'assistant')) {
-      throw invalid('Each message needs a role of "user" or "assistant"');
+      throw invalid(`Each message needs a role of "user" or "assistant" (message ${index} has ${describeBadMessage(message)})`);
     }
     const blocks = typeof message.content === 'string' ? [{ type: 'text', text: message.content }] : (Array.isArray(message.content) ? message.content : []);
     if (message.role === 'assistant') {
@@ -241,7 +253,7 @@ function normalizeAnthropic(body) {
     else if (choice.type === 'tool' && typeof choice.name === 'string') toolChoice = { name: choice.name };
   }
   return {
-    system,
+    system: systemParts.join('\n\n'),
     messages,
     tools,
     toolChoice,
@@ -674,4 +686,4 @@ function createCompatRouter(deps) {
   return router;
 }
 
-module.exports = { createCompatRouter, normalizeOpenAi, normalizeAnthropic, MODELS };
+module.exports = { createCompatRouter, normalizeOpenAi, normalizeAnthropic, resolveModeId, MODELS };

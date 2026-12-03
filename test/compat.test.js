@@ -299,7 +299,7 @@ test('http: models in both shapes', async () => {
   try {
     const openai = await (await fetch(`${t.base}/v1/models`, { headers: t.headers })).json();
     assert.equal(openai.object, 'list');
-    assert.deepEqual(openai.data.map((m) => m.id), ['copilot', 'copilot-deep']);
+    assert.deepEqual(openai.data.map((m) => m.id), ['copilot', 'copilot-quick']);
     const anthropic = await (await fetch(`${t.base}/v1/models`, { headers: { ...t.headers, 'anthropic-version': '2023-06-01' } })).json();
     assert.equal(anthropic.data[0].type, 'model');
     assert.equal(anthropic.has_more, false);
@@ -364,7 +364,7 @@ test('http openai: tool call round trip, non-streaming and streaming', async () 
 test('http: Copilot is called with its sandbox, memory and web search removed, and a fresh conversation each time', async () => {
   const t = await startServer(feed(['ok']));
   try {
-    await t.post('/v1/chat/completions', { model: 'copilot', messages: [{ role: 'user', content: 'a' }] });
+    await t.post('/v1/chat/completions', { model: 'copilot-quick', messages: [{ role: 'user', content: 'a' }] });
     await t.post('/v1/chat/completions', { model: 'claude-opus-4', messages: [{ role: 'user', content: 'a' }] });
     const [quick, deep] = t.calls;
     assert.equal(quick.mode.id, 'quick');
@@ -578,18 +578,20 @@ test('chat: messageAnnotations are placed on arguments.message', () => {
 
 // ---------------------------------------------------------------- model selection
 
-test('http: model aliases map to quick and think modes', async () => {
+test('http: every model name defaults to think mode; only explicit quick names pick quick', async () => {
   const t = await startServer(feed(['ok']));
   try {
     await t.post('/v1/chat/completions', { model: 'gpt-5.6', messages: [{ role: 'user', content: 'a' }] });
+    assert.equal(t.calls.at(-1).mode.id, 'deep');
+    await t.post('/v1/chat/completions', { model: 'gpt-5.6-quick', messages: [{ role: 'user', content: 'a' }] });
     assert.equal(t.calls.at(-1).mode.id, 'quick');
     await t.post('/v1/chat/completions', { model: 'gpt-5.6-think', messages: [{ role: 'user', content: 'a' }] });
     assert.equal(t.calls.at(-1).mode.id, 'deep');
     await t.post('/v1/chat/completions', { model: 'copilot-think', messages: [{ role: 'user', content: 'a' }] });
     assert.equal(t.calls.at(-1).mode.id, 'deep');
-    // A harness's own arbitrary name still falls back sensibly.
+    // A harness's own arbitrary name falls back to think mode.
     await t.post('/v1/chat/completions', { model: 'something-random', messages: [{ role: 'user', content: 'a' }] });
-    assert.equal(t.calls.at(-1).mode.id, 'quick');
+    assert.equal(t.calls.at(-1).mode.id, 'deep');
   } finally { t.close(); }
 });
 

@@ -46,7 +46,7 @@
   <pre id="openaiHelp"></pre>
   <p><strong>Claude Code</strong> (Anthropic-compatible)</p>
   <pre id="anthropicHelp"></pre>
-  <p class="muted">Any model name is accepted. <code>copilot</code> = GPT-5.6 quick, <code>copilot-deep</code> = GPT-5.6 think (aliases: <code>gpt-5.6</code>, <code>gpt-5.6-think</code>, <code>copilot-think</code>). A name containing <code>deep</code>, <code>think</code> or <code>reason</code> also selects think mode. If a tool reports a sign-in error, sign in again on the main page; your keys keep working.</p>
+  <p class="muted">Any model name is accepted. <code>copilot</code> = GPT-5.6 think (the default for every name, including unknown ones). Use <code>copilot-quick</code> (or any name containing <code>quick</code>) for the fast mode. If a tool reports a sign-in error, sign in again on the main page; your keys keep working.</p>
   <h2>Attachments</h2>
   <p class="muted">To have Copilot read a file, upload it with <code>POST /v1/files?filename=name.pdf</code> (raw bytes in the body), then pass the returned <code>id</code> back in the <code>attachments</code> array of a chat request, e.g. <code>{"attachments":[{"id":"SPO_…","name":"name.pdf","url":"https://…"}]}</code>. Files go to the "Microsoft Copilot Chat Files" library.</p>
 </div>
