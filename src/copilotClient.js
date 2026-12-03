@@ -66,6 +66,30 @@ function buildUrl({ session, conversationId, requestId, sessionId, urlParams = {
   return { url, redacted: `${config.CHATHUB_BASE_URL}/<oid>@<tid>`, redactedParams: redacted };
 }
 
+const AGENT_ID_SEGMENT_SEPARATOR = '.';
+const AGENT_VERSION = '1.0.0';
+
+// Copilot echoes a 3P declarative agent as { id, compliantAgentName, source, version, metaOSGlobalIdentifier: {...} }
+// (captured from the browser). The agent id reads "<titleId>.<packageRelativeAgentId>.gpt.<n>"; the Teams app id is
+// not part of it and comes from config. An id that does not follow that layout keeps the previous string form.
+function buildAgentIdentifier(agentId, agentSource) {
+  const [titleId, packageRelativeAgentId] = agentId.split(AGENT_ID_SEGMENT_SEPARATOR);
+  const hasFullIdentity = Boolean(titleId && packageRelativeAgentId && config.CODER_AGENT_TEAMS_APP_ID);
+  return {
+    id: agentId,
+    compliantAgentName: config.CODER_AGENT_COMPLIANT_NAME,
+    source: agentSource,
+    version: AGENT_VERSION,
+    metaOSGlobalIdentifier: hasFullIdentity
+      ? {
+        metaOSSharedServicesTitleId: titleId,
+        teamsAppId: config.CODER_AGENT_TEAMS_APP_ID,
+        packageRelativeAgentId,
+      }
+      : agentId,
+  };
+}
+
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 // Recursively merges plain objects. Arrays and scalars in `source` replace the target value.
@@ -132,13 +156,7 @@ function buildChatArguments({ prompt, requestId, sessionId, mode, messageAnnotat
 
   if (agent) {
     // Agent mode: provide gpts array, omit BingWebSearch plugin
-    args.gpts = [{
-      id: agentId,
-      source: agentSource,
-      version: '1.0.0',
-      clientOverrides: { capabilities: [] },
-      metaOSGlobalIdentifier: agentId,
-    }];
+    args.gpts = [{ ...buildAgentIdentifier(agentId, agentSource), clientOverrides: { capabilities: [] } }];
   } else {
     args.plugins = [{ Id: 'BingWebSearch', Source: 'BuiltIn' }];
   }

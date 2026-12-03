@@ -117,6 +117,10 @@ module.exports = Object.freeze({
   // ---- Agent Coder ----
   // The custom agent created by the user. Used when the UI toggle is set to "Agent Coder".
   CODER_AGENT: process.env.COPILOT_CODER_AGENT ?? 'T_b79f21c7-24cb-fa4d-48b8-f7052bea670c.d2fa365c-c4f6-41e1-89e7-d545851e9850.gpt.51b2ee5c-db4d-4378-b9f6-3bde7a6865d6@MOS3',
+  // Copilot identifies a 3P declarative agent with a Teams app id that is not part of the agent id itself
+  // (captured from the browser's echoed gptIdentifiers). Override it when COPILOT_CODER_AGENT points at another agent.
+  CODER_AGENT_TEAMS_APP_ID: process.env.COPILOT_CODER_AGENT_TEAMS_APP_ID ?? '40aa822c-7728-47b6-93b0-ebb4d45bdebf',
+  CODER_AGENT_COMPLIANT_NAME: '3PDeclarativeAgent',
 
 
   // ---- sign-in ----

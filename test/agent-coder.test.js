@@ -62,10 +62,15 @@ test('agent coder: buildChatArguments sets threadLevelGptId and gpts, omits plug
   assert.equal(coderArgs.plugins, undefined);
   assert.deepEqual(coderArgs.gpts, [{
     id: expectedId,
+    compliantAgentName: '3PDeclarativeAgent',
     source: 'MOS3',
     version: '1.0.0',
     clientOverrides: { capabilities: [] },
-    metaOSGlobalIdentifier: expectedId,
+    metaOSGlobalIdentifier: {
+      metaOSSharedServicesTitleId: 'T_b79f21c7-24cb-fa4d-48b8-f7052bea670c',
+      teamsAppId: config.CODER_AGENT_TEAMS_APP_ID,
+      packageRelativeAgentId: 'd2fa365c-c4f6-41e1-89e7-d545851e9850',
+    },
   }]);
 });
 
